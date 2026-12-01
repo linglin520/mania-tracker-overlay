@@ -85,6 +85,14 @@ async function run() {
     await until(visible('guide'), 'first-run guide');
     assert.equal(await js("typeof window.require"), 'undefined');
     assert.equal(await js("typeof window.tracker.lookup"), 'function');
+    if (process.platform === 'darwin') {
+      for (const selector of ['#guide-keys kbd', 'footer kbd']) {
+        assert.deepEqual(
+          await js(`Array.from(document.querySelectorAll('${selector}'), key => key.textContent)`),
+          ['Control', 'Option', 'M']
+        );
+      }
+    }
     assert.equal(await js("matchMedia('(prefers-reduced-motion: reduce)').matches"), true);
     const first = await js("document.querySelector('#guide-title').textContent");
     await js("document.querySelector('#guide-title').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))");
@@ -132,12 +140,20 @@ async function run() {
       await until("document.querySelector('#notice').classList.contains('error') && document.querySelector('#notice').textContent.includes('未找到')", '404 message');
       assert.equal(await js(visible('profile')), false);
     }
-    if (process.platform === 'win32') {
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      const isMac = process.platform === 'darwin';
+      const shortcut = isMac ? 'Control+Option+M' : 'Control+Alt+M';
       assert.equal(win.isAlwaysOnTop(), true, 'The player panel is topmost');
-      assert.equal(globalShortcut.isRegistered('Control+Alt+M'), true, 'The OS registered the toggle shortcut');
+      assert.equal(globalShortcut.isRegistered(shortcut), true, 'The OS registered the toggle shortcut');
       win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
       win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-      await waitFor(() => win.isMinimized(), 'Esc minimizes the panel');
+      if (isMac) {
+        await waitFor(() => app.isHidden(), 'Esc hides the Mac application');
+        app.emit('activate', {}, false);
+        await waitFor(() => !app.isHidden() && win.isVisible(), 'Dock activation restores the panel');
+      } else {
+        await waitFor(() => win.isMinimized(), 'Esc minimizes the panel');
+      }
     }
     assert.deepEqual(errors, []);
     console.log('PASS: Electron guide, persistence, reduced motion, profile, ranks and skills (' + (live ? 'live' : 'fixtures + 404') + ')');

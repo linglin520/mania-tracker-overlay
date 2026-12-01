@@ -1,17 +1,18 @@
 {
   "name": "mania-tracker-overlay",
   "productName": "Mania Tracker Overlay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "author": "linglin520",
-  "description": "用于 Windows osu!mania 的玩家统计浮层",
+  "description": "适用于 macOS 和 Windows 的 osu!mania 玩家统计浮层",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
     "test": "node --test tests/*.test.cjs",
     "test:smoke": "node scripts/smoke.cjs",
-    "package:win": "node scripts/package.cjs"
+    "package:win": "node scripts/package.cjs",
+    "package:mac": "node scripts/package-mac.cjs"
   },
   "devDependencies": {
     "electron": "45.5.0"

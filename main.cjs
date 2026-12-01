@@ -1,9 +1,11 @@
-const { app, BrowserWindow, dialog, globalShortcut, ipcMain, net, screen, shell } = require('electron');
+const { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, net, screen, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const stats = require('./stats.cjs');
 
-const shortcut = 'Control+Alt+M';
+const isMac = process.platform === 'darwin';
+const shortcut = isMac ? 'Control+Option+M' : 'Control+Alt+M';
+const windowLevel = isMac ? 'floating' : 'pop-up-menu';
 let panel;
 let lastSearch;
 let searchSequence = 0;
@@ -22,14 +24,31 @@ function placeOnDisplay(display) {
 }
 
 function showPanel() {
-  if (!panel || panel.isDestroyed()) return;
+  if (!panel || panel.isDestroyed()) {
+    if (app.isReady()) createPanel();
+    return;
+  }
   const target = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  if (isMac && app.isHidden()) app.show();
   if (panel.isMinimized()) panel.restore();
   if (screen.getDisplayMatching(panel.getBounds()).id !== target.id) placeOnDisplay(target);
   panel.show();
-  panel.setAlwaysOnTop(true, 'pop-up-menu');
+  panel.setAlwaysOnTop(true, windowLevel);
   panel.focus();
   panel.webContents.send('show-search');
+}
+
+function hidePanel() {
+  if (isMac) app.hide();
+  else panel.minimize();
+}
+
+function togglePanel() {
+  if (panel && !panel.isDestroyed() && panel.isVisible() && !panel.isMinimized() && !(isMac && app.isHidden())) {
+    hidePanel();
+  } else {
+    showPanel();
+  }
 }
 
 function createPanel() {
@@ -40,6 +59,7 @@ function createPanel() {
     minWidth: 330,
     minHeight: 340,
     frame: false,
+    fullscreenable: !isMac,
     show: false,
     icon: path.join(__dirname, 'ui', 'icon.png'),
     backgroundColor: '#211923',
@@ -51,11 +71,16 @@ function createPanel() {
       nodeIntegration: false
     }
   });
+  if (isMac) {
+    // Asking Electron to float over native full-screen apps hides its Dock icon.
+    // Joining ordinary Spaces keeps the panel reachable from the Dock.
+    panel.setVisibleOnAllWorkspaces(true);
+  }
   panel.on('restore', () => {
     // A window manager can finish its restore animation after Electron reports it.
     setTimeout(() => {
-      if (!panel.isDestroyed() && panel.isVisible() && !panel.isMinimized()) {
-        panel.setAlwaysOnTop(true, 'pop-up-menu');
+      if (panel && !panel.isDestroyed() && panel.isVisible() && !panel.isMinimized()) {
+        panel.setAlwaysOnTop(true, windowLevel);
       }
     }, 400);
   });
@@ -93,7 +118,7 @@ function bindPanel() {
       shell.openExternal('https://mania-tracker.com/player/' + id).catch(() => {});
     }
   });
-  ipcMain.on('hide', () => panel.minimize());
+  ipcMain.on('hide', hidePanel);
   ipcMain.on('quit', () => app.quit());
 }
 
@@ -104,17 +129,30 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     bindPanel();
     createPanel();
-    if (!globalShortcut.register(shortcut, () => {
-      if (panel.isVisible() && !panel.isMinimized()) panel.minimize();
-      else showPanel();
-    })) {
+    if (isMac) {
+      Menu.setApplicationMenu(Menu.buildFromTemplate([
+        { role: 'appMenu' },
+        { role: 'editMenu' },
+        { role: 'windowMenu', submenu: [
+          { label: '显示统计面板', click: showPanel },
+          { label: '收起统计面板', accelerator: 'Command+W', click: hidePanel },
+          { type: 'separator' },
+          { role: 'minimize' },
+          { role: 'front' }
+        ] }
+      ]));
+      app.on('activate', showPanel);
+    }
+    if (!globalShortcut.register(shortcut, togglePanel)) {
       dialog.showMessageBox(panel, {
         type: 'info',
-        message: 'Ctrl + Alt + M 当前不可用',
-        detail: '你可以用任务栏打开面板，按 Esc 收起。释放这个快捷键后，重新启动面板即可。'
+        message: (isMac ? 'Control + Option + M' : 'Ctrl + Alt + M') + ' 当前不可用',
+        detail: '你可以从' + (isMac ? '程序坞' : '任务栏') + '打开面板，按 Esc 收起。释放这个快捷键后，重新启动面板即可。'
       });
     }
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => {
+    if (!isMac) app.quit();
+  });
 }

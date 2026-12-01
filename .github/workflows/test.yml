@@ -1,11 +1,11 @@
-name: Windows tests
+name: Desktop tests
 on:
   push:
   pull_request:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing draft release tag for the verified ZIP
+        description: Existing draft release tag for the three verified ZIPs
         required: true
         type: string
 permissions:
@@ -52,22 +52,69 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Verify native runner architecture
+        run: test "$(node -p process.arch)" = "${{ matrix.arch }}"
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:smoke
+      - run: npm run package:mac
+      - name: Verify and launch the extracted Mac app
+        run: bash scripts/smoke-mac-package.sh "${{ matrix.arch }}"
+      - name: Check a live Mania Tracker lookup
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        run: npm run test:smoke -- --live
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: verified-macos-${{ matrix.arch }}-package
+          path: dist/Mania-Tracker-Overlay-macOS-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
   attach:
     if: github.event_name == 'workflow_dispatch'
-    needs: test
+    needs: [test, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: verified-windows-package
-      - name: Attach the tested package to its draft release
+          pattern: verified-*-package
+          path: dist
+          merge-multiple: true
+      - name: Attach the three tested packages to the matching draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          gh release view "$RELEASE_TAG" --json isDraft,targetCommitish |
+          set -euo pipefail
+          packages=(
+            dist/Mania-Tracker-Overlay-Windows-x64.zip
+            dist/Mania-Tracker-Overlay-macOS-arm64.zip
+            dist/Mania-Tracker-Overlay-macOS-x64.zip
+          )
+          for zip in "${packages[@]}"; do test -s "$zip"; done
+          gh release view --json isDraft,targetCommitish -- "$RELEASE_TAG" |
             jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha'
-          gh release upload "$RELEASE_TAG" Mania-Tracker-Overlay-Windows-x64.zip --clobber
+          gh release upload --clobber -- "$RELEASE_TAG" "${packages[@]}"

@@ -13,8 +13,14 @@ const guide = byId('guide');
 const guideTitle = byId('guide-title');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const guideKey = 'maniaTracker.guideCompleted.v1';
+const isMac = trackerBridge.platform === 'darwin';
+if (isMac) {
+  for (const key of document.querySelectorAll('[data-control]')) key.textContent = 'Control';
+  for (const key of document.querySelectorAll('[data-option]')) key.textContent = 'Option';
+}
+const gameName = isMac ? 'macOS 版 osu!lazer' : (trackerBridge.platform === 'win32' ? 'Windows 版 osu!stable 或 lazer' : 'osu!');
 const steps = [
-  ['在选歌时呼出面板', '在 Windows 版 osu!stable 或 lazer 中，先选无边框或窗口化显示。用下面的快捷键呼出或收起面板，按 Esc 也能收起。拖动标题栏可调整位置。'],
+  ['在选歌时呼出面板', '在 ' + gameName + ' 中，先选无边框或窗口化显示。用下面的快捷键呼出或收起面板，按 Esc 也能收起。拖动标题栏可调整位置。'],
   ['查自己的玩家资料', '在上方输入 osu! 用户名或数字 ID，按 Enter 查询。例如 linknm 的 ID 是 35411168。下次启动会打开上次查到的玩家。'],
   ['看懂各键数的表现', '总览显示 PP、准确率和排名。往下看 4K、7K 各自的排名。在「键型能力」点选已收录的键数，可以对照技能评级和 RC / LN 段位。'],
   ['查看数据更新', '面板读取 Mania Tracker 的公开统计。底部标有数据更新时间，同一查询在一分钟内使用缓存。稍后再查即可读取站点的新数据，也可以点「网站资料」打开玩家原页。']
