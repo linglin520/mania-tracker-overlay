@@ -50,7 +50,14 @@ function createPanel() {
       nodeIntegration: false
     }
   });
-  panel.on('restore', () => panel.setAlwaysOnTop(true, 'pop-up-menu'));
+  panel.on('restore', () => {
+    // A window manager can finish its restore animation after Electron reports it.
+    setTimeout(() => {
+      if (!panel.isDestroyed() && panel.isVisible() && !panel.isMinimized()) {
+        panel.setAlwaysOnTop(true, 'pop-up-menu');
+      }
+    }, 400);
+  });
   placeOnDisplay(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()));
   panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   panel.webContents.on('will-navigate', event => event.preventDefault());
