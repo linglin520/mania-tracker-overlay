@@ -28,7 +28,15 @@ let bundle = URL(fileURLWithPath: CommandLine.arguments[1])
 let config = NSWorkspace.OpenConfiguration()
 config.createsNewApplicationInstance = true
 config.arguments = ["--user-data-dir=" + CommandLine.arguments[2]]
-let app = try await NSWorkspace.shared.openApplication(at: bundle, configuration: config)
+let app: NSRunningApplication = try await withCheckedThrowingContinuation { continuation in
+    NSWorkspace.shared.openApplication(at: bundle, configuration: config) { runningApp, error in
+        if let runningApp {
+            continuation.resume(returning: runningApp)
+        } else {
+            continuation.resume(throwing: error ?? NSError(domain: "MacReleaseSmoke", code: 2))
+        }
+    }
+}
 defer { _ = kill(app.processIdentifier, SIGTERM) }
 
 // Window geometry and owner PID are available without Screen Recording or
