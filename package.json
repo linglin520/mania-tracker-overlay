@@ -1,0 +1,19 @@
+{
+  "name": "mania-tracker-overlay",
+  "productName": "Mania Tracker Overlay",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "author": "linglin520",
+  "description": "用于 Windows osu!mania 的玩家统计浮层",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.cjs",
+    "test:smoke": "node scripts/smoke.cjs",
+    "package:win": "node scripts/package.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.5.0"
+  }
+}

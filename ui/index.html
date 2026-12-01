@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Mania Tracker 玩家统计</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="wordmark"><span class="keys" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Mania Tracker</div>
+    <div class="window-actions">
+      <button type="button" id="help" aria-label="使用指南" title="查看使用指南" aria-controls="guide" aria-expanded="false">指南</button>
+      <button type="button" id="hide" class="icon-button" aria-label="隐藏面板" title="隐藏面板 (Esc)">&#8722;</button>
+      <button type="button" id="quit" class="icon-button" aria-label="退出程序" title="退出程序">&times;</button>
+    </div>
+  </header>
+  <form id="lookup" role="search">
+    <label for="query">查询玩家</label>
+    <div class="search-row">
+      <input id="query" name="query" type="text" required maxlength="64" placeholder="osu! 用户名或数字 ID" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button class="primary" type="submit">查询</button>
+    </div>
+  </form>
+  <main>
+    <section id="guide" aria-labelledby="guide-title" hidden>
+      <div class="guide-top">
+        <span>使用指南 <b id="guide-step"></b></span>
+        <button type="button" id="guide-skip">跳过指南</button>
+      </div>
+      <progress id="guide-progress" max="4" value="1" aria-label="使用指南进度"></progress>
+      <div id="guide-page">
+        <h2 id="guide-title" tabindex="-1"></h2>
+        <p id="guide-description"></p>
+        <div id="guide-keys" aria-label="显示或隐藏面板的快捷键"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd></div>
+        <button type="button" id="guide-example">试查 linknm →</button>
+      </div>
+      <div class="guide-actions">
+        <button type="button" id="guide-back">上一步</button>
+        <button type="button" id="guide-next" class="primary">下一步</button>
+      </div>
+    </section>
+    <p id="notice" role="status">输入玩家名，按 Enter 查看统计。</p>
+    <article id="profile" hidden>
+      <div class="identity">
+        <div>
+          <h1 id="username"></h1>
+          <p id="meta"></p>
+        </div>
+        <button id="open-profile" class="subtle" type="button" title="在浏览器中打开 Mania Tracker 玩家页">网站资料 ↗</button>
+      </div>
+      <div class="headline">
+        <div><span>表现分</span><strong id="pp"></strong><small>PP</small></div>
+        <div><span>准确率</span><strong id="accuracy"></strong></div>
+      </div>
+      <div class="ranks">
+        <span>全球排名 <b id="global-rank"></b></span>
+        <span>国家 / 地区排名 <b id="country-rank"></b></span>
+      </div>
+      <section>
+        <h2>键数排名</h2>
+        <table>
+          <thead><tr><th scope="col">键数</th><th scope="col">PP</th><th scope="col">全球</th><th scope="col">国家 / 地区</th></tr></thead>
+          <tbody id="variants"></tbody>
+        </table>
+      </section>
+      <section>
+        <div class="section-title"><h2>键型能力</h2><div id="modes" role="group" aria-label="选择键数"></div></div>
+        <p id="skills-status" class="muted" role="status"></p>
+        <div id="skill-content" hidden>
+          <p id="dan"></p>
+          <dl id="ratings"></dl>
+        </div>
+      </section>
+      <p id="updated"></p>
+    </article>
+  </main>
+  <footer><span>显示 / 隐藏</span><kbd>Ctrl</kbd><small>+</small><kbd>Alt</kbd><small>+</small><kbd>M</kbd></footer>
+</body>
+</html>

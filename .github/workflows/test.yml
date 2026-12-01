@@ -1,0 +1,40 @@
+name: Windows tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:smoke
+      - run: npm run package:win
+      - name: Launch the packaged Windows application
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'mania-package'
+          $profileDir = Join-Path $env:RUNNER_TEMP 'mania-package-profile'
+          Expand-Archive -Path dist/Mania-Tracker-Overlay-Windows-x64.zip -DestinationPath $folder
+          $exe = Join-Path $folder 'Mania-Tracker-Overlay/ManiaTrackerOverlay.exe'
+          $appProcess = Start-Process $exe -ArgumentList "--user-data-dir=`"$profileDir`"" -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(25)
+            do {
+              Start-Sleep -Milliseconds 250
+              $appProcess.Refresh()
+              if ($appProcess.HasExited) { throw 'The packaged application exited before showing a window.' }
+              if ($appProcess.MainWindowHandle -ne 0 -and $appProcess.MainWindowTitle -like 'Mania Tracker*') { break }
+            } while ((Get-Date) -lt $deadline)
+            if ($appProcess.MainWindowTitle -notlike 'Mania Tracker*') { throw 'The packaged application did not open its player statistics window.' }
+          } finally {
+            if (!$appProcess.HasExited) { $appProcess.Kill($true) }
+          }

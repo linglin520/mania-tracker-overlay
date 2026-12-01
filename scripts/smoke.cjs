@@ -1,0 +1,153 @@
+// Run the production main process, preload, and UI with an isolated user profile.
+// Add --live to check the real API. The default run serves deterministic fixtures.
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+
+if (!process.versions.electron) {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'mania-overlay-smoke-'));
+  try {
+    const flags = [];
+    if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+      flags.push('--ozone-platform=headless', '--disable-gpu', '--disable-dev-shm-usage');
+    }
+    if (process.env.SMOKE_NO_SANDBOX === '1') flags.push('--no-sandbox');
+    flags.push('--force-prefers-reduced-motion', '--user-data-dir=' + data);
+    const child = spawnSync(process.env.ELECTRON_BINARY || require('electron'), [
+      ...flags, __filename, ...process.argv.slice(2)
+    ], { stdio: 'inherit', timeout: 90_000, env: { ...process.env, SMOKE_PROFILE: data } });
+    if (child.error) throw child.error;
+    process.exitCode = child.status ?? 1;
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
+  }
+} else {
+  run();
+}
+
+function fixture(request) {
+  const url = new URL(request.url);
+  assert.equal(url.origin, 'https://api.mania-tracker.com');
+  if (url.pathname === '/api/profiles/linknm/snapshot') {
+    return Response.json({
+      user: { id: 35411168, username: 'linknm', country_code: 'US', statistics: {
+        pp: 4321.12, hit_accuracy: 98.75, global_rank: 876, country_rank: 16,
+        variants: [{ mode: 'mania', variant: '4k', pp: 3100, global_rank: 42, country_rank: 5 }]
+      } }
+    });
+  }
+  if (url.pathname === '/api/profiles/35411168/skills') {
+    return Response.json({ status: 'ready', modes: [
+      { keyCount: 4, ratings: { Jumpstream: 13.5 }, dan: { rc: { label: 'Alpha' } } },
+      { keyCount: 7, ratings: { Technical: 8.75 } }
+    ] });
+  }
+  return Response.json({}, { status: 404 });
+}
+
+async function waitFor(check, message, timeout = 15_000) {
+  const deadline = Date.now() + timeout;
+  do {
+    const result = await check();
+    if (result) return result;
+    await delay(60);
+  } while (Date.now() < deadline);
+  throw new Error('Timed out: ' + message);
+}
+
+async function run() {
+  const { app, BrowserWindow, globalShortcut, session } = require('electron');
+  const live = process.argv.includes('--live');
+  try {
+    app.setPath('userData', process.env.SMOKE_PROFILE);
+    if (!live) app.whenReady().then(() => session.defaultSession.protocol.handle('https', fixture));
+    require('../main.cjs');
+    await app.whenReady();
+    const win = await waitFor(() => BrowserWindow.getAllWindows()[0], 'create window');
+    const js = code => win.webContents.executeJavaScript(code);
+    const until = (code, message, timeout) => waitFor(() => js(code), message, timeout);
+    const click = id => js(`document.getElementById(${JSON.stringify(id)}).click()`);
+    const visible = id => `Boolean(document.getElementById(${JSON.stringify(id)})?.getClientRects().length)`;
+    const errors = [];
+    win.webContents.on('console-message', event => {
+      if (event.level === 'error') {
+        errors.push(event.message);
+        console.error(event.message);
+      }
+    });
+
+    await until(visible('guide'), 'first-run guide');
+    assert.equal(await js("typeof window.require"), 'undefined');
+    assert.equal(await js("typeof window.tracker.lookup"), 'function');
+    assert.equal(await js("matchMedia('(prefers-reduced-motion: reduce)').matches"), true);
+    const first = await js("document.querySelector('#guide-title').textContent");
+    await click('guide-next');
+    assert.notEqual(await js("document.querySelector('#guide-title').textContent"), first);
+    await click('guide-back');
+    assert.equal(await js("document.querySelector('#guide-title').textContent"), first);
+    for (let i = 0; i < 4; i++) await click('guide-next');
+    await until('!' + visible('guide'), 'guide completion');
+    await click('help');
+    await until(visible('guide'), 'reopen guide');
+    await click('guide-skip');
+    const loaded = once(win.webContents, 'did-finish-load');
+    win.webContents.reload();
+    await loaded;
+    await until(visible('help') + ' && !' + visible('guide') + " && typeof window.tracker === 'object'", 'guide dismissed after reload');
+    await click('help');
+    await click('guide-example');
+
+    await until(visible('profile') + " && document.querySelector('#username').textContent === 'linknm'", 'example profile');
+    await until("document.querySelectorAll('#ratings dd').length > 0", 'skill ratings');
+    assert.match(await js("document.querySelector('#pp').textContent"), /\d/);
+    assert.match(await js("document.querySelector('#accuracy').textContent"), /%/);
+    assert.equal(await js("document.querySelectorAll('#variants tr').length"), 2);
+    assert.equal(await js("window.tracker.getLast()"), 'linknm');
+    const modeCount = await js("document.querySelectorAll('#modes button').length");
+    if (!live) {
+      assert.equal(modeCount, 2);
+      assert.equal(await js("document.querySelector('#accuracy').textContent"), '98.75%');
+      assert.equal(await js("document.querySelector('#variants tr:last-child td').textContent"), '—');
+    }
+    if (modeCount > 1) {
+      await js("document.querySelectorAll('#modes button')[1].click()");
+      assert.equal(await js("document.querySelectorAll('#modes button')[1].getAttribute('aria-pressed')"), 'true');
+      if (!live) assert.equal(await js("document.querySelector('#ratings dt').textContent"), 'Technical');
+    }
+    if (process.env.SMOKE_SCREENSHOT) {
+      await delay(250);
+      const capture = await win.webContents.capturePage();
+      fs.writeFileSync(process.env.SMOKE_SCREENSHOT, capture.toPNG());
+    }
+
+    if (!live) {
+      await js("document.querySelector('#query').value='missing-user'; document.querySelector('#lookup').requestSubmit()");
+      await until("document.querySelector('#notice').classList.contains('error') && document.querySelector('#notice').textContent.includes('未找到')", '404 message');
+      assert.equal(await js(visible('profile')), false);
+    }
+    if (process.platform === 'win32') {
+      assert.equal(win.isAlwaysOnTop(), true, 'The player panel is topmost');
+      assert.equal(globalShortcut.isRegistered('Control+Alt+M'), true, 'The OS registered the toggle shortcut');
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+      await waitFor(() => win.isMinimized(), 'Esc minimizes the panel');
+    }
+    assert.deepEqual(errors, []);
+    console.log('PASS: Electron guide, persistence, reduced motion, profile, ranks and skills (' + (live ? 'live' : 'fixtures + 404') + ')');
+    app.quit();
+  } catch (error) {
+    console.error(error);
+    for (const win of BrowserWindow.getAllWindows()) {
+      console.error(win.webContents.getURL(), await win.webContents.executeJavaScript(
+        "({title:document.title, guide:document.querySelector('#guide')?.hidden, bridge:typeof window.tracker, notice:document.querySelector('#notice')?.textContent})"
+      ).catch(() => 'Window unavailable'));
+    }
+    app.exit(1);
+  }
+}
