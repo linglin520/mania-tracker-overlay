@@ -87,8 +87,9 @@ async function run() {
     assert.equal(await js("typeof window.tracker.lookup"), 'function');
     assert.equal(await js("matchMedia('(prefers-reduced-motion: reduce)').matches"), true);
     const first = await js("document.querySelector('#guide-title').textContent");
-    await click('guide-next');
+    await js("document.querySelector('#guide-title').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))");
     assert.notEqual(await js("document.querySelector('#guide-title').textContent"), first);
+    assert.equal(await js("document.querySelector('#guide-page').getAnimations().length"), 0, 'The guide skips transitions when reduced motion is enabled');
     await click('guide-back');
     assert.equal(await js("document.querySelector('#guide-title').textContent"), first);
     for (let i = 0; i < 4; i++) await click('guide-next');
