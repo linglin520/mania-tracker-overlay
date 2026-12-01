@@ -1,9 +1,9 @@
-# Mania Tracker 玩家统计浮层
+# Mania Tracker 选谱与玩家统计浮层
 
-在选歌或结算时打开浮层，就能查询 Mania Tracker 的玩家统计。macOS 上配合 osu!lazer 使用，Windows 上可配合 osu!stable 或 osu!lazer 使用。
+在 osu!mania 选歌界面切换难度，浮层会按当前谱面 ID 显示 Mania Tracker 的原速总评、估算段位和键型分项。切到「玩家统计」还能查玩家的 PP 和排名。macOS 上配合 osu!lazer 使用，Windows 上可配合 osu!stable 或 osu!lazer 使用。
 
 <p>
-  <img src="docs/guide.png" width="280" alt="首次启动的四键轨道新手指南">
+  <img src="docs/beatmap.png" width="280" alt="当前谱面的封面、原速难度总评和分项评级">
   <img src="docs/player-panel.png" width="280" alt="玩家概况、键数排名和键型评级">
 </p>
 
@@ -19,10 +19,20 @@
 
 **Windows。** 解压整个文件夹，运行其中的 `ManiaTrackerOverlay.exe`。
 
-## 第一次查询
+## 跟随游戏选谱
+
+**osu!lazer（Mac 和 Windows）**。如果游戏已经打开，先正常退出。打开浮层，在「当前谱面」点「启动 osu!lazer」。这个入口只为本次启动设置 `OSU_WEBSOCKET_SERVER=1`，用来启用游戏自带的本地选谱接口。进入 mania 选歌界面，再切换到另一个难度，面板会跟着更新。请使用支持选谱消息的新版 lazer，本项目使用官方 2026.1117.0-lazer 验证。平时也可以用同样的环境变量自行启动游戏。[osu!lazer 桌面端实现](https://github.com/ppy/osu/tree/2026.1117.0-lazer/osu.Desktop/IPC)
+
+**osu!stable（Windows）**。运行 osu!stable 和 [tosu](https://github.com/tosuapp/tosu)，保留 tosu 的默认本机端口 `24050`。在 mania 选歌界面切换难度即可。浮层读取 tosu 的本地数据接口。
+
+**手动查谱。** 可以直接输入难度 ID，例如 `5280625`，也可以粘贴 [带具体难度的 osu! 链接](https://osu.ppy.sh/beatmapsets/2425833#mania/5280625)。同一首歌的各个难度有各自的 ID。手查时面板会停在这张谱，恢复跟随后会回到游戏当前的选择。
+
+谱面卡的星数是 osu! 星级，大号数字是 Mania Tracker 在所选倍速下的难度总评。评级区另列出站点提供的段位和分项，如 LN、耐力和技巧。默认查询原速 1.00×。切换到 0.75× 或 1.50× 会向站点查询该倍速的评级。未上传的本地图没有可查询的线上难度 ID。已上传但尚未收录或分析的图，会显示对应的数据状态。[示例谱面的 Mania Tracker 原页](https://mania-tracker.com/maps?map=5280625)
+
+## 查询玩家
 
 1. 在 osu! 里选择窗口化或无边框窗口，打开浮层。macOS 也可以从程序坞重新呼出，Windows 可以使用任务栏。
-2. 在新手引导中点「试查 linknm」，或输入自己的 osu! 用户名或数字用户 ID 并按回车。要重看引导，点标题栏的「指南」。
+2. 切到「玩家统计」，输入自己的 osu! 用户名或数字用户 ID 并按回车。要重看引导，点标题栏的「指南」。
 3. 用上表的快捷键切换浮层，或按 **Esc** 收起。面板打开时会接收键盘输入，收起后再开始打歌。拖动标题栏可以调整位置。
 
 ## 怎么看结果
@@ -44,11 +54,13 @@
 
 ## 数据来源
 
-面板只在查询玩家时向 Mania Tracker 请求数据。简介和技能分别读取，技能暂未计算时仍可查看基本统计。结果使用站点快照，刚打完的成绩可能要等站点更新才会出现。上次成功查询的玩家名会保存在本机，方便下次打开。
+开启跟随后，浮层从本机的游戏或 tosu 读取选中的难度 ID，使用这个 ID 向 Mania Tracker 查询谱面资料，并从 osu! 图片服务载入封面。查询玩家会分别载入概况和技能。结果使用站点快照，刚打完的成绩可能要等站点更新才会出现。上次成功查询的玩家名会保存在本机，方便下次打开。
 
 [Mania Tracker](https://mania-tracker.com/) · [玩家资料示例](https://mania-tracker.com/player/linknm) · [站点源码](https://github.com/aleju03/mania-hub)
 
 这是独立的第三方工具。项目代码使用 [MIT 许可证](LICENSE)。界面内置的 Nunito 字体遵循 [SIL Open Font License](docs/Nunito-OFL.txt)，打包的 Electron 和 Chromium 随附各自的许可文件。
+
+谱面评级、键型占比和估段的呈现沿用 Mania Tracker 的公开规则。谱面封面由 osu! 提供，权利归原作者。[Mania Tracker 显示规则源码](https://github.com/aleju03/mania-hub/blob/c3d58b07d6cadf73d96c3673e78456b09c3b0424/src/components/maps/SearchCard.tsx#L283) · [上游 MIT 许可](docs/Mania-Tracker-MIT.txt)
 
 ## 从源码运行
 

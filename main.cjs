@@ -2,6 +2,9 @@ const { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, net, screen, 
 const fs = require('node:fs');
 const path = require('node:path');
 const stats = require('./stats.cjs');
+const { lookupBeatmap } = require('./map-stats.cjs');
+const { startSelection } = require('./selection.cjs');
+const { launchLazer } = require('./lazer-launch.cjs');
 
 const isMac = process.platform === 'darwin';
 const shortcut = isMac ? 'Control+Option+M' : 'Control+Alt+M';
@@ -9,6 +12,8 @@ const windowLevel = isMac ? 'floating' : 'pop-up-menu';
 let panel;
 let lastSearch;
 let searchSequence = 0;
+let selection = { status: 'waiting', beatmapId: null };
+let stopSelection;
 
 function placeOnDisplay(display) {
   const area = display.workArea;
@@ -99,6 +104,14 @@ function bindPanel() {
     lastSearch = '';
   }
   ipcMain.handle('get-last', () => lastSearch);
+  ipcMain.handle('get-selection', () => selection);
+  ipcMain.handle('beatmap', (_event, input, rate) => lookupBeatmap(input, net.fetch, rate));
+  ipcMain.handle('launch-lazer', () => launchLazer(panel));
+  ipcMain.on('open-beatmap', (_event, id) => {
+    if (Number.isSafeInteger(id) && id > 0) {
+      shell.openExternal('https://mania-tracker.com/maps?map=' + id).catch(() => {});
+    }
+  });
   ipcMain.handle('lookup', async (_event, query) => {
     const sequence = ++searchSequence;
     const profile = await stats.lookup(query, net.fetch);
@@ -128,6 +141,10 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showPanel);
   app.whenReady().then(() => {
     bindPanel();
+    stopSelection = startSelection(next => {
+      selection = next;
+      if (panel && !panel.isDestroyed()) panel.webContents.send('selection-changed', next);
+    });
     createPanel();
     if (isMac) {
       Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -151,7 +168,10 @@ if (!app.requestSingleInstanceLock()) {
       });
     }
   });
-  app.on('will-quit', () => globalShortcut.unregisterAll());
+  app.on('will-quit', () => {
+    if (stopSelection) stopSelection();
+    globalShortcut.unregisterAll();
+  });
   app.on('window-all-closed', () => {
     if (!isMac) app.quit();
   });

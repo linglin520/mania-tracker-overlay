@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
-  <title>Mania Tracker 玩家统计</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https://assets.ppy.sh; base-uri 'none'; form-action 'none'">
+  <title>Mania Tracker 谱面与玩家统计</title>
   <link rel="stylesheet" href="style.css">
   <script src="renderer.js" defer></script>
 </head>
@@ -17,13 +17,10 @@
       <button type="button" id="quit" class="icon-button" aria-label="退出程序" title="退出程序">&times;</button>
     </div>
   </header>
-  <form id="lookup" role="search">
-    <label for="query">查询玩家</label>
-    <div class="search-row">
-      <div class="search-field"><input id="query" name="query" type="text" required maxlength="64" placeholder="osu! 用户名或数字 ID" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
-      <button class="primary" type="submit">查询</button>
-    </div>
-  </form>
+  <nav class="view-tabs" role="tablist" aria-label="查看内容">
+    <button type="button" id="tab-map" role="tab" aria-selected="true" aria-controls="map-panel">当前谱面</button>
+    <button type="button" id="tab-player" role="tab" aria-selected="false" aria-controls="player-panel" tabindex="-1">玩家统计</button>
+  </nav>
   <main>
     <section id="guide" aria-labelledby="guide-title" hidden>
       <div class="guide-top">
@@ -41,7 +38,9 @@
           <div class="guide-extras">
             <div id="guide-keys" aria-label="显示或隐藏面板的快捷键"><kbd data-control>Ctrl</kbd> + <kbd data-option>Alt</kbd> + <kbd>M</kbd></div>
             <button type="button" id="guide-example">试查 linknm →</button>
+            <button type="button" id="guide-launch" class="text-action" hidden>启动 osu!lazer</button>
           </div>
+          <p id="guide-launch-status" class="muted" role="status" hidden></p>
         </div>
       </div>
       <div class="guide-actions">
@@ -49,6 +48,72 @@
         <button type="button" id="guide-next" class="primary">下一步</button>
       </div>
     </section>
+    <div id="map-panel" role="tabpanel" aria-labelledby="tab-map">
+      <div class="map-toolbar">
+        <span id="selection-status" role="status">正在连接 osu!…</span>
+        <button type="button" id="map-manual" class="text-action" aria-controls="map-lookup" aria-expanded="true" hidden>手动查谱</button>
+        <button type="button" id="map-follow" class="text-action" hidden>恢复跟随</button>
+      </div>
+      <form id="map-lookup" role="search" aria-label="手动查谱">
+        <div class="search-row">
+          <div class="search-field"><input id="map-query" type="text" required maxlength="400" aria-label="谱面难度 ID 或 osu! 链接" placeholder="难度 ID 或 osu! 谱面链接" autocomplete="off" spellcheck="false"></div>
+          <button class="primary" type="submit">查谱</button>
+        </div>
+      </form>
+      <div id="map-message">
+        <p id="map-notice" role="status"></p>
+        <div id="connection-help">
+          <p>lazer 已打开时，请先正常退出，再从这里启动以启用选谱连接。Windows 的 stable 可同时运行使用默认端口 24050 的 tosu。</p>
+          <button type="button" id="launch-lazer" class="text-action">启动 osu!lazer</button>
+          <p id="launch-status" class="muted" role="status" hidden></p>
+        </div>
+        <button type="button" id="map-example" class="text-action">查看示例谱面 →</button>
+        <button type="button" id="map-retry" class="text-action" hidden>重试</button>
+      </div>
+      <article id="map-card" aria-labelledby="map-title" hidden>
+        <div class="map-hero">
+          <img id="map-cover" alt="" referrerpolicy="no-referrer" hidden>
+          <div class="map-badges"><span id="map-keys"></span><span id="map-status"></span></div>
+          <div class="map-caption">
+            <div class="map-credit"><h1 id="map-title"></h1><p id="map-artist"></p><p id="map-creator"></p></div>
+            <div id="map-hero-rating" title="Mania Tracker 综合评级" aria-label="综合评级"></div>
+          </div>
+          <div id="map-mix" hidden></div>
+        </div>
+        <div class="map-heading"><h2>谱面信息</h2><small id="map-id"></small><button id="map-source" class="text-action" type="button">Mania Tracker ↗</button></div>
+        <div class="map-detail">
+          <div class="map-difficulty"><span class="star-badge" aria-label="osu! 星级">★ <b id="map-stars"></b></span><strong id="map-version"></strong></div>
+          <dl id="map-metrics" class="map-metrics"></dl>
+        </div>
+        <section class="map-analysis" aria-labelledby="map-analysis-title">
+          <h2 id="map-analysis-title">难度评级 <small id="map-evaluated-rate">1.00×</small></h2>
+          <p id="map-unrated" class="muted" hidden>Mania Tracker 暂无这张谱面的评级。</p>
+          <button type="button" id="map-analysis-retry" class="text-action" hidden>重试详细分析</button>
+          <div class="rating-board" id="map-board">
+            <div class="rating-summary">
+              <div id="map-dans"></div>
+              <div class="overall-cell"><span>综合评级</span><strong id="map-rating"></strong></div>
+            </div>
+            <dl id="map-ratings" class="rating-grid"></dl>
+          </div>
+        </section>
+        <section id="map-tags" class="map-tags" hidden></section>
+      </article>
+      <div id="map-speeds" role="group" aria-label="评级倍速" hidden>
+        <span>评级倍速</span>
+        <button type="button" data-rate="0.75" aria-pressed="false">0.75×</button>
+        <button type="button" data-rate="1" aria-pressed="true">1.00×</button>
+        <button type="button" data-rate="1.5" aria-pressed="false">1.50×</button>
+      </div>
+    </div>
+    <div id="player-panel" role="tabpanel" aria-labelledby="tab-player" hidden>
+  <form id="lookup" role="search">
+    <label for="query">查询玩家</label>
+    <div class="search-row">
+      <div class="search-field"><input id="query" name="query" type="text" required maxlength="64" placeholder="osu! 用户名或数字 ID" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <button class="primary" type="submit">查询</button>
+    </div>
+  </form>
     <p id="notice" role="status">输入玩家名，按 Enter 查看统计。</p>
     <article id="profile" hidden>
       <div class="player-card">
@@ -85,6 +150,7 @@
       </section>
       <p id="updated"></p>
     </article>
+    </div>
   </main>
   <footer><span>显示 / 隐藏</span><kbd data-control>Ctrl</kbd><small>+</small><kbd data-option>Alt</kbd><small>+</small><kbd>M</kbd></footer>
 </body>

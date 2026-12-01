@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const manifest = require('../package.json');
 
 const project = path.resolve(__dirname, '..');
 const product = 'Mania-Tracker-Overlay';
@@ -9,7 +10,7 @@ const filename = product + '-Windows-x64.zip';
 
 // A verified, extracted Windows runtime can also be supplied when cross-packaging.
 const runtime = process.argv[2] ? path.resolve(process.argv[2]) : path.dirname(require('electron'));
-const version = require('../package.json').devDependencies.electron;
+const version = manifest.devDependencies.electron;
 if (fs.readFileSync(path.join(runtime, 'version'), 'utf8').trim() !== version) {
   throw new Error('打包所用的 Electron 版本必须与 package.json 一致。');
 }
@@ -38,7 +39,7 @@ try {
   fs.rmSync(path.join(bundle, 'resources', 'default_app.asar'), { force: true });
   const app = path.join(bundle, 'resources', 'app');
   fs.mkdirSync(app);
-  for (const file of ['package.json', 'main.cjs', 'preload.cjs', 'stats.cjs', 'ui']) {
+  for (const file of manifest.files) {
     fs.cpSync(path.join(project, file), path.join(app, file), { recursive: true });
   }
   fs.copyFileSync(path.join(project, 'LICENSE'), path.join(bundle, 'LICENSE'));

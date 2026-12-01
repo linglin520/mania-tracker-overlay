@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
+const { startFeed, mapResponse, exerciseMaps } = require('./smoke-beatmap.cjs');
 
 if (!process.versions.electron) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'mania-overlay-smoke-'));
@@ -33,7 +34,13 @@ if (!process.versions.electron) {
 
 function fixture(request) {
   const url = new URL(request.url);
+  if (url.origin === 'https://assets.ppy.sh') {
+    const pixel = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+    return new Response(pixel, { headers: { 'Content-Type': 'image/gif' } });
+  }
   assert.equal(url.origin, 'https://api.mania-tracker.com');
+  const map = mapResponse(url);
+  if (map) return map;
   if (url.pathname === '/api/profiles/linknm/snapshot') {
     return Response.json({
       user: { id: 35411168, username: 'linknm', country_code: 'US', statistics: {
@@ -64,7 +71,9 @@ async function waitFor(check, message, timeout = 15_000) {
 async function run() {
   const { app, BrowserWindow, globalShortcut, session } = require('electron');
   const live = process.argv.includes('--live');
+  let feed;
   try {
+    feed = await startFeed();
     app.setPath('userData', process.env.SMOKE_PROFILE);
     if (!live) app.whenReady().then(() => session.defaultSession.protocol.handle('https', fixture));
     require('../main.cjs');
@@ -74,6 +83,12 @@ async function run() {
     const until = (code, message, timeout) => waitFor(() => js(code), message, timeout);
     const click = id => js(`document.getElementById(${JSON.stringify(id)}).click()`);
     const visible = id => `Boolean(document.getElementById(${JSON.stringify(id)})?.getClientRects().length)`;
+    const capture = live && process.env.SMOKE_SCREENSHOT_DIR && (async name => {
+      await delay(300);
+      const image = await win.webContents.capturePage();
+      assert.ok(image.getSize().width >= 330, 'Screenshots need a graphical display');
+      fs.writeFileSync(path.join(process.env.SMOKE_SCREENSHOT_DIR, name + '.png'), image.toPNG());
+    });
     const errors = [];
     win.webContents.on('console-message', event => {
       if (event.level === 'error') {
@@ -83,6 +98,7 @@ async function run() {
     });
 
     await until(visible('guide'), 'first-run guide');
+    if (capture) await capture('guide');
     assert.equal(await js("typeof window.require"), 'undefined');
     assert.equal(await js("typeof window.tracker.lookup"), 'function');
     if (process.platform === 'darwin') {
@@ -109,6 +125,7 @@ async function run() {
     win.webContents.reload();
     await loaded;
     await until(visible('help') + ' && !' + visible('guide') + " && typeof window.tracker === 'object'", 'guide dismissed after reload');
+    await exerciseMaps({ feed, js, until, visible, click, capture, win, live });
     await click('help');
     await click('guide-example');
 
@@ -118,6 +135,7 @@ async function run() {
     assert.match(await js("document.querySelector('#accuracy').textContent"), /%/);
     assert.equal(await js("document.querySelectorAll('#variants tr').length"), 2);
     assert.equal(await js("window.tracker.getLast()"), 'linknm');
+    if (capture) await capture('player-panel');
     const modeCount = await js("document.querySelectorAll('#modes button').length");
     if (!live) {
       assert.equal(modeCount, 2);
@@ -156,13 +174,15 @@ async function run() {
       }
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: Electron guide, persistence, reduced motion, profile, ranks and skills (' + (live ? 'live' : 'fixtures + 404') + ')');
+    await feed.disconnect();
+    console.log('PASS: guide, profile, skills, two selected difficulties, disconnect, manual lookup and reconnect (simulated local tosu; ' + (live ? 'live Mania Tracker' : 'fixture API + 404') + ')');
     app.quit();
   } catch (error) {
     console.error(error);
+    await feed?.disconnect();
     for (const win of BrowserWindow.getAllWindows()) {
       console.error(win.webContents.getURL(), await win.webContents.executeJavaScript(
-        "({title:document.title, guide:document.querySelector('#guide')?.hidden, bridge:typeof window.tracker, notice:document.querySelector('#notice')?.textContent})"
+        "({title:document.title, guide:document.querySelector('#guide')?.hidden, bridge:typeof window.tracker, notice:document.querySelector('#notice')?.textContent, selection:document.querySelector('#selection-status')?.textContent, mapNotice:document.querySelector('#map-notice')?.textContent, mapTitle:document.querySelector('#map-title')?.textContent, mapRating:document.querySelector('#map-rating')?.textContent, ratings:document.querySelector('#map-ratings')?.textContent})"
       ).catch(() => 'Window unavailable'));
     }
     app.exit(1);

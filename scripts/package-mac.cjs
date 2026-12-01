@@ -105,7 +105,7 @@ try {
   run('ditto', [sourceBundle, bundle]);
   fs.rmSync(path.join(resources, 'default_app.asar'));
   fs.mkdirSync(app);
-  for (const name of ['package.json', 'main.cjs', 'preload.cjs', 'stats.cjs', 'ui']) {
+  for (const name of manifest.files) {
     fs.cpSync(path.join(project, name), path.join(app, name), { recursive: true });
   }
   const licenses = path.join(resources, 'Licenses');
@@ -113,6 +113,7 @@ try {
   for (const [source, name] of [
     [path.join(project, 'LICENSE'), 'LICENSE'],
     [path.join(project, 'docs/Nunito-OFL.txt'), 'Nunito-OFL.txt'],
+    [path.join(project, 'docs/Mania-Tracker-MIT.txt'), 'Mania-Tracker-MIT.txt'],
     [path.join(runtime, 'LICENSE'), 'LICENSE.electron'],
     [path.join(runtime, 'LICENSES.chromium.html'), 'LICENSES.chromium.html']
   ]) {

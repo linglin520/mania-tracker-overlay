@@ -8,7 +8,11 @@ case "${1:-}" in
 esac
 test "$(uname -m)" = "$expected_cpu"
 temp=$(mktemp -d "${TMPDIR:-/tmp}/mania-release-test.XXXXXX")
-trap 'rm -rf "$temp"' EXIT
+# Electron may flush the profile for a moment after its window closes.
+cleanup() {
+  node -e 'require("node:fs").rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 12, retryDelay: 150 })' "$temp"
+}
+trap cleanup EXIT
 ditto -x -k "dist/Mania-Tracker-Overlay-macOS-$1.zip" "$temp"
 bundle="$temp/Mania-Tracker-Overlay/Mania Tracker Overlay.app"
 info="$bundle/Contents/Info.plist"
@@ -37,7 +41,13 @@ let app: NSRunningApplication = try await withCheckedThrowingContinuation { cont
         }
     }
 }
-defer { _ = kill(app.processIdentifier, SIGTERM) }
+defer {
+    _ = kill(app.processIdentifier, SIGTERM)
+    for _ in 0..<50 {
+        if kill(app.processIdentifier, 0) != 0 { break }
+        usleep(100_000)
+    }
+}
 
 // Window geometry and owner PID are available without Screen Recording or
 // Accessibility permissions. This is the frameless player panel's initial size.
