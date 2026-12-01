@@ -8,6 +8,7 @@ const { promisify } = require('node:util');
 const exec = promisify(execFile);
 const bundleId = 'sh.ppy.osu.lazer';
 const variable = 'OSU_WEBSOCKET_SERVER';
+const elf64LittleEndian = Buffer.from('7f454c46020101', 'hex');
 let chosenPath;
 let pending;
 
@@ -43,7 +44,43 @@ async function macGame(candidate) {
   } catch { return null; }
 }
 
+async function linuxGame(candidate) {
+  let handle;
+  try {
+    const game = await fs.realpath(candidate);
+    const name = path.basename(game);
+    const image = name.toLowerCase() === 'osu.appimage';
+    if (!image && name !== 'osu!') return null;
+    if (!await isFile(game)) return null;
+    await fs.access(game, fs.constants.X_OK);
+    handle = await fs.open(game, 'r');
+    const header = Buffer.alloc(64);
+    const { bytesRead } = await handle.read(header, 0, header.length, 0);
+    // ELF64, little endian, x86-64. Type-2 AppImages additionally mark EI_PAD.
+    if (bytesRead !== header.length || !header.subarray(0, elf64LittleEndian.length).equals(elf64LittleEndian) ||
+        ![2, 3].includes(header.readUInt16LE(16)) || header.readUInt16LE(18) !== 62 ||
+        header.readUInt16LE(52) !== header.length || header.readUInt16LE(56) === 0) return null;
+    if (image) return header.subarray(8, 11).equals(Buffer.from('AI\x02')) ? game : null;
+    const dir = path.dirname(game);
+    return await isFile(path.join(dir, 'osu.Game.dll')) && await isFile(path.join(dir, 'osu!.runtimeconfig.json')) ? game : null;
+  } catch { return null; }
+  finally { await handle?.close(); }
+}
+
 async function isRunning(platform) {
+  if (platform === 'linux') {
+    for (const entry of await fs.readdir('/proc', { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^\d+$/.test(entry.name)) continue;
+      const processDir = path.join('/proc', entry.name);
+      try {
+        const executable = await fs.readlink(path.join(processDir, 'exe'));
+        if (['osu!', 'osu.appimage'].includes(path.basename(executable).toLowerCase()) && await linuxGame(executable)) {
+          return true;
+        }
+      } catch { /* Other users' processes and processes that have exited are ordinary. */ }
+    }
+    return false;
+  }
   if (platform === 'darwin') {
     // Query AppKit directly without sending Apple Events to osu! or System Events.
     const script = `ObjC.import('AppKit'); String($.NSRunningApplication.runningApplicationsWithBundleIdentifier('${bundleId}').count)`;
@@ -72,6 +109,13 @@ async function isRunning(platform) {
 }
 
 function defaults(platform) {
+  if (platform === 'linux') {
+    const home = os.homedir();
+    return [
+      path.join(home, 'Applications/osu.AppImage'), path.join(home, '.local/bin/osu.AppImage'),
+      '/opt/osu/osu.AppImage', path.join(home, '.local/bin/osu!'), '/usr/local/bin/osu!', '/usr/bin/osu!'
+    ];
+  }
   if (platform === 'darwin') return ['/Applications/osu!.app', path.join(os.homedir(), 'Applications/osu!.app')];
   const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   const install = path.join(local, 'osulazer');
@@ -86,6 +130,13 @@ async function pick(parentWindow, platform) {
     filters: [{ name: 'osu!lazer', extensions: [mac ? 'app' : 'exe'] }],
     properties: ['openFile']
   };
+  if (platform === 'linux') {
+    options.title = '选择官方 osu.AppImage 或已安装的 osu!lazer 游戏程序';
+    options.filters = [
+      { name: 'osu!lazer AppImage', extensions: ['AppImage', 'appimage'] },
+      { name: '已解包的 osu! 游戏程序', extensions: ['*'] }
+    ];
+  }
   const result = parentWindow ? await dialog.showOpenDialog(parentWindow, options) : await dialog.showOpenDialog(options);
   return result.canceled ? null : result.filePaths[0];
 }
@@ -97,15 +148,29 @@ async function startGame(platform, game) {
   } else {
     const child = spawn(game, [], { cwd: path.dirname(game), detached: true, stdio: 'ignore', env: { ...process.env, [variable]: '1' } });
     await new Promise((resolve, reject) => { child.once('error', reject); child.once('spawn', resolve); });
+    if (platform === 'linux') {
+      // A missing FUSE mount can terminate an AppImage immediately after spawn.
+      await new Promise((resolve, reject) => {
+        const onExit = code => {
+          clearTimeout(timer);
+          if (code === 0) resolve();
+          else reject(new Error('游戏启动后立即退出。'));
+        };
+        const timer = setTimeout(() => { child.off('exit', onExit); resolve(); }, 750);
+        child.once('exit', onExit);
+      });
+    }
     child.unref();
   }
 }
 
-const native = { platform: process.platform, isRunning, defaults, pick, validate: (p, file) => p === 'darwin' ? macGame(file) : windowsGame(file), startGame };
+const validators = { darwin: macGame, win32: windowsGame, linux: linuxGame };
+const native = { platform: process.platform, isRunning, defaults, pick, validate: (p, file) => validators[p](file), startGame };
 
 async function launch(parentWindow, api = native) {
   const platform = api.platform;
-  if (!['win32', 'darwin'].includes(platform)) throw new Error('请在 Windows 或 macOS 上启动 osu!lazer。');
+  if (!Object.hasOwn(validators, platform)) throw new Error('请在 Windows、macOS 或 Linux x86-64 上启动 osu!lazer。');
+  if (platform === 'linux' && process.arch !== 'x64') throw new Error('Linux 启动器支持 x86-64 版 osu!lazer。');
   async function running() {
     try { return await api.isRunning(platform); }
     catch { throw new Error('无法确认 osu!lazer 的运行状态。请确认游戏已退出后再试。'); }
@@ -123,11 +188,15 @@ async function launch(parentWindow, api = native) {
     catch { throw new Error('无法打开文件选择器，请稍后重试。'); }
     if (!selected) return { status: 'cancelled', message: '已取消选择游戏。' };
     game = await api.validate(platform, selected);
+    if (!game && platform === 'linux') throw new Error('请选择官方 x86-64 版 osu.AppImage，并在文件属性中允许执行；已解包的游戏请选择 usr/bin/osu!。');
     if (!game) throw new Error(platform === 'darwin' ? '请选择官方 osu!lazer 的 .app。' : '请选择 osu!lazer 安装目录 current 中的 osu!.exe。');
     if (await running()) return alreadyRunning;
   }
   try { await api.startGame(platform, game); }
-  catch { throw new Error('启动 osu!lazer 失败。请确认游戏已正常安装且可以打开。'); }
+  catch {
+    if (platform === 'linux') throw new Error('启动 osu!lazer 失败。请确认游戏可以直接打开；若系统无法挂载 AppImage，可选择已解包的 usr/bin/osu!。');
+    throw new Error('启动 osu!lazer 失败。请确认游戏已正常安装且可以打开。');
+  }
   chosenPath = game;
   return { status: 'started', message: '已请求启动 osu!lazer，选图后会自动连接。' };
 }
@@ -137,4 +206,4 @@ function launchLazer(parentWindow) {
   return pending;
 }
 
-module.exports = { launchLazer, launch, windowsGame, macGame, isRunning, startGame };
+module.exports = { launchLazer, launch, windowsGame, macGame, linuxGame, isRunning, startGame };

@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const exec = promisify(require('node:child_process').execFile);
-const { launch, windowsGame, macGame, isRunning, startGame } = require('../lazer-launch.cjs');
+const { launch, windowsGame, macGame, linuxGame, isRunning, startGame } = require('../lazer-launch.cjs');
 
 test('Velopack current and root stub select the game, ordinary osu! and unrelated executables do not', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mania-lazer-'));
@@ -81,11 +81,57 @@ test('validates macOS bundle ID, executable name and executable permission via n
   assert.equal(await macGame(bundle), null);
 });
 
-test('queries the native game process inventory', { skip: !['darwin','win32'].includes(process.platform) }, async () => {
+test('validates executable Linux x86-64 AppImages and unpacked game binaries', { skip: process.platform !== 'linux' }, async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mania-linux-image-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const game = path.join(root, 'osu.AppImage');
+  const header = Buffer.alloc(64);
+  Buffer.from('7f454c4602010100414902', 'hex').copy(header);
+  header.writeUInt16LE(3, 16);
+  header.writeUInt16LE(62, 18);
+  header.writeUInt16LE(64, 52);
+  header.writeUInt16LE(10, 56);
+  await fs.writeFile(game, header, { mode: 0o755 });
+  assert.equal(await linuxGame(game), game);
+  await fs.chmod(game, 0o644);
+  assert.equal(await linuxGame(game), null);
+  await fs.chmod(game, 0o755);
+  header.writeUInt16LE(183, 18); // AArch64
+  await fs.writeFile(game, header);
+  assert.equal(await linuxGame(game), null);
+  header.writeUInt16LE(62, 18);
+  header.fill(0, 8, 11);
+  await fs.writeFile(game, header);
+  assert.equal(await linuxGame(game), null);
+  const executable = path.join(root, 'osu!');
+  await fs.rename(game, executable);
+  assert.equal(await linuxGame(executable), null);
+  await fs.writeFile(path.join(root, 'osu.Game.dll'), '');
+  await fs.writeFile(path.join(root, 'osu!.runtimeconfig.json'), '{}');
+  assert.equal(await linuxGame(executable), executable);
+  const alias = path.join(root, 'my-osu');
+  await fs.symlink(executable, alias);
+  assert.equal(await linuxGame(alias), executable);
+});
+
+test('remembers an explicitly selected Linux game within the session', { skip: process.arch !== 'x64' }, async () => {
+  const candidate = '/local/known/osu.AppImage';
+  let opens = 0;
+  const api = client({
+    platform: 'linux', pick: () => { opens++; return candidate; },
+    validate: (_, value) => value === candidate ? value : null, startGame: () => {}
+  });
+  assert.equal((await launch(null, api)).status, 'started');
+  assert.equal((await launch(null, api)).status, 'started');
+  assert.equal(opens, 1);
+  await assert.rejects(launch(null, { ...api, validate: () => null }), /x86-64.*允许执行/);
+});
+
+test('queries the native game process inventory', { skip: !['darwin','win32','linux'].includes(process.platform) }, async () => {
   assert.equal(typeof await isRunning(process.platform), 'boolean');
 });
 
-test('the launched native process receives the websocket setting without changing its parent', { skip: !['darwin', 'win32'].includes(process.platform) }, async t => {
+test('the launched native process receives the websocket setting without changing its parent', { skip: !['darwin', 'win32', 'linux'].includes(process.platform) }, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mania-launch-probe-'));
   t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 }));
   const before = process.env.OSU_WEBSOCKET_SERVER;
@@ -103,6 +149,11 @@ test('the launched native process receives the websocket setting without changin
       'end run'
     ].join('\n');
     await exec('/usr/bin/osacompile', ['-o', game, '-e', script]);
+  } else if (process.platform === 'linux') {
+    game = path.join(root, 'launch probe');
+    await fs.writeFile(game, '#!' + process.execPath + '\n' +
+      'require("node:fs").writeFileSync(' + JSON.stringify(output) + ', process.env.OSU_WEBSOCKET_SERVER);\n', { mode: 0o755 });
+    await assert.rejects(startGame('linux', '/bin/false'), /立即退出/);
   } else {
     game = path.join(root, 'probe.exe');
     const source = path.join(root, 'Probe.cs');
