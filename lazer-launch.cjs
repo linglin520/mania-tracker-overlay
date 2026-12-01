@@ -73,7 +73,9 @@ async function isRunning(platform) {
 
 function defaults(platform) {
   if (platform === 'darwin') return ['/Applications/osu!.app', path.join(os.homedir(), 'Applications/osu!.app')];
-  return process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'osulazer/current/osu!.exe')] : [];
+  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const install = path.join(local, 'osulazer');
+  return [path.join(install, 'current', 'osu!.exe'), path.join(install, 'osu!.exe')];
 }
 
 async function pick(parentWindow, platform) {
