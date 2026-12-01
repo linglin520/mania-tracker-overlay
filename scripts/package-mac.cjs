@@ -47,24 +47,47 @@ function sign(target) {
   run('codesign', ['--force', '--sign', '-', '--timestamp=none', target]);
 }
 
-function signNestedCode(dir) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const item = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      signNestedCode(item);
-      if (entry.name.endsWith('.app') || entry.name.endsWith('.framework')) sign(item);
-    } else if (entry.isFile() && (fs.statSync(item).mode & 0o111)) {
-      // Includes ShipIt, crashpad and dylibs as well as the framework executables.
-      const fd = fs.openSync(item, 'r');
-      const magic = Buffer.alloc(4);
-      try {
-        fs.readSync(fd, magic, 0, 4, 0);
-      } finally {
-        fs.closeSync(fd);
+const machMagic = new Set(['feedface', 'feedfacf', 'cefaedfe', 'cffaedfe', 'cafebabe', 'cafebabf', 'bebafeca', 'bfbafeca']);
+
+function isMachO(file) {
+  const fd = fs.openSync(file, 'r');
+  const magic = Buffer.alloc(4);
+  try {
+    return fs.readSync(fd, magic, 0, 4, 0) === 4 && machMagic.has(magic.toString('hex'));
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function signNestedCode(frameworks) {
+  const binaries = [];
+  const bundles = [];
+  const mainExecutables = new Set();
+  function scan(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const item = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        scan(item);
+        const ext = path.extname(entry.name);
+        if (ext === '.app' || ext === '.framework') {
+          // Electron's nested helpers use the default bundle-name executable.
+          const name = path.basename(entry.name, ext);
+          const main = ext === '.app' ? path.join(item, 'Contents/MacOS', name) : path.join(item, name);
+          mainExecutables.add(fs.realpathSync(main));
+          bundles.push(item); // children were visited first
+        }
+      } else if (entry.isFile() && isMachO(item)) {
+        binaries.push(item);
       }
-      if (magic.readUInt32LE() === 0xfeedfacf) sign(item);
     }
   }
+  scan(frameworks);
+  // Signing a bundle's main executable also tries to seal its entire bundle.
+  // Leave those to the second pass, once ShipIt, crashpad and dylibs are signed.
+  for (const binary of binaries) {
+    if (!mainExecutables.has(fs.realpathSync(binary))) sign(binary);
+  }
+  for (const bundle of bundles) sign(bundle);
 }
 
 const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'mania-overlay-'));
