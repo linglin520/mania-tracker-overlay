@@ -49,7 +49,7 @@ function createPanel() {
       nodeIntegration: false
     }
   });
-  panel.setAlwaysOnTop(true, 'floating');
+  panel.setAlwaysOnTop(true, 'pop-up-menu');
   placeOnDisplay(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()));
   panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   panel.webContents.on('will-navigate', event => event.preventDefault());
