@@ -47,7 +47,15 @@ try {
 
   const zip = path.join(outputTemp, filename);
   if (process.platform === 'win32') {
-    execFileSync('tar.exe', ['-a', '-c', '-f', zip, '-C', staging, product], { stdio: 'inherit' });
+    const compress = [
+      "$ErrorActionPreference = 'Stop'",
+      'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+      '[IO.Compression.ZipFile]::CreateFromDirectory($env:MANIA_BUNDLE_DIR, $env:MANIA_BUNDLE_ZIP, [IO.Compression.CompressionLevel]::Optimal, $true)'
+    ].join('\n');
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', compress], {
+      stdio: 'inherit',
+      env: { ...process.env, MANIA_BUNDLE_DIR: bundle, MANIA_BUNDLE_ZIP: zip }
+    });
   } else {
     execFileSync('zip', ['-q', '-r', zip, product], { cwd: staging, stdio: 'inherit' });
   }

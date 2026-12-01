@@ -2,6 +2,12 @@ name: Windows tests
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing draft release tag for the verified ZIP
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -9,8 +15,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
@@ -38,3 +44,30 @@ jobs:
           } finally {
             if (!$appProcess.HasExited) { $appProcess.Kill($true) }
           }
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: verified-windows-package
+          path: dist/Mania-Tracker-Overlay-Windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  attach:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-windows-package
+      - name: Attach the tested package to its draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release view "$RELEASE_TAG" --json isDraft,targetCommitish |
+            jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha'
+          gh release upload "$RELEASE_TAG" Mania-Tracker-Overlay-Windows-x64.zip --clobber
