@@ -9,7 +9,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { startFeed, mapResponse, exerciseMaps } = require('./smoke-beatmap.cjs');
+const { startFeed, mapResponse, exerciseMaps, example } = require('./smoke-beatmap.cjs');
+const { exercisePersonal } = require('./smoke-map-extras.cjs');
 
 if (!process.versions.electron) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'mania-overlay-smoke-'));
@@ -22,7 +23,7 @@ if (!process.versions.electron) {
     flags.push('--force-prefers-reduced-motion', '--user-data-dir=' + data);
     const child = spawnSync(process.env.ELECTRON_BINARY || require('electron'), [
       ...flags, __filename, ...process.argv.slice(2)
-    ], { stdio: 'inherit', timeout: 90_000, env: { ...process.env, SMOKE_PROFILE: data } });
+    ], { stdio: 'inherit', timeout: process.argv.includes('--live') ? 150_000 : 90_000, env: { ...process.env, SMOKE_PROFILE: data } });
     if (child.error) throw child.error;
     process.exitCode = child.status ?? 1;
   } finally {
@@ -153,6 +154,7 @@ async function run() {
       fs.writeFileSync(process.env.SMOKE_SCREENSHOT, capture.toPNG());
     }
 
+    await exercisePersonal({ feed, js, until, visible, click, live }, example);
     if (!live) {
       await js("document.querySelector('#query').value='missing-user'; document.querySelector('#lookup').requestSubmit()");
       await until("document.querySelector('#notice').classList.contains('error') && document.querySelector('#notice').textContent.includes('未找到')", '404 message');
@@ -175,7 +177,7 @@ async function run() {
     }
     assert.deepEqual(errors, []);
     await feed.disconnect();
-    console.log('PASS: guide, profile, skills, two selected difficulties, disconnect, manual lookup and reconnect (simulated local tosu; ' + (live ? 'live Mania Tracker' : 'fixture API + 404') + ')');
+    console.log('PASS: guide, profile, skills, map selection, scores, similar charts, manual lookup and reconnect (simulated local tosu; ' + (live ? 'live Mania Tracker' : 'fixture API + 404') + ')');
     app.quit();
   } catch (error) {
     console.error(error);

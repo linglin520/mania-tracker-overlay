@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https://assets.ppy.sh; base-uri 'none'; form-action 'none'">
   <title>Mania Tracker 谱面与玩家统计</title>
   <link rel="stylesheet" href="style.css">
+  <script src="map-results.js" defer></script>
   <script src="renderer.js" defer></script>
 </head>
 <body>
@@ -63,7 +64,7 @@
       <div id="map-message">
         <p id="map-notice" role="status"></p>
         <div id="connection-help">
-          <p>lazer 已打开时，请先正常退出，再从这里启动以启用选谱连接。Windows 的 stable 可同时运行使用默认端口 24050 的 tosu。</p>
+          <p id="connection-hint">lazer 已打开时，请先正常退出，再从这里启动以启用选谱连接。Windows 的 stable 可同时运行使用默认端口 24050 的 tosu。</p>
           <button type="button" id="launch-lazer" class="text-action">启动 osu!lazer</button>
           <p id="launch-status" class="muted" role="status" hidden></p>
         </div>
@@ -80,7 +81,14 @@
           </div>
           <div id="map-mix" hidden></div>
         </div>
-        <div class="map-heading"><h2>谱面信息</h2><small id="map-id"></small><button id="map-source" class="text-action" type="button">Mania Tracker ↗</button></div>
+        <div class="map-heading">
+          <div class="map-detail-tabs" role="tablist" aria-label="谱面详情">
+            <button type="button" id="map-info-tab" role="tab" aria-controls="map-info-view" aria-selected="true">谱面信息</button>
+            <button type="button" id="map-scores-tab" role="tab" aria-controls="map-scores-view" aria-selected="false" tabindex="-1">成绩</button>
+          </div>
+          <small id="map-id"></small><button id="map-source" class="text-action" type="button">Mania Tracker ↗</button>
+        </div>
+        <div id="map-info-view" role="tabpanel" aria-labelledby="map-info-tab">
         <div class="map-detail">
           <div class="map-difficulty"><span class="star-badge" aria-label="osu! 星级">★ <b id="map-stars"></b></span><strong id="map-version"></strong></div>
           <dl id="map-metrics" class="map-metrics"></dl>
@@ -98,6 +106,25 @@
           </div>
         </section>
         <section id="map-tags" class="map-tags" hidden></section>
+        <section class="map-draw-section" aria-label="相近谱面">
+          <button type="button" id="map-draw" class="draw-action" title="从站方收藏池抽取同键数、同主键型、原速星级相差最多一星的其他谱集">照这张再抽三张 <span aria-hidden="true">↻</span></button>
+          <p id="map-draw-status" data-state="idle" class="results-status" role="status" hidden></p>
+          <ul id="map-draw-rows" hidden></ul>
+        </section>
+        </div>
+        <div id="map-scores-view" role="tabpanel" aria-labelledby="map-scores-tab" aria-busy="false" hidden>
+          <section class="personal-card">
+            <div class="score-section-title"><h2>个人成绩</h2><button id="map-score-choose-player" class="text-action" type="button">选择玩家</button></div>
+            <div id="map-score-personal" role="status"></div>
+          </section>
+          <section class="score-board" aria-labelledby="map-board-title">
+            <div class="score-section-title"><h2 id="map-board-title">常规榜</h2><button id="map-all-scores" class="text-action" type="button" title="在 Mania Tracker 打开本谱，选择 Scores 查看完整榜单">去站上看全部 ↗</button></div>
+            <p class="score-scope">Mania Tracker 追踪的常规成绩，按 lazer 准确率排序。</p>
+            <p id="map-scores-status" role="status" class="results-status" data-state="idle"></p>
+            <button id="map-scores-retry" class="text-action" type="button" hidden>重试成绩查询</button>
+            <table id="map-scores-table" hidden><thead><tr><th scope="col">排名</th><th scope="col">玩家 / Mods</th><th scope="col">准确率</th><th scope="col">PP</th></tr></thead><tbody id="map-score-rows"></tbody></table>
+          </section>
+        </div>
       </article>
       <div id="map-speeds" role="group" aria-label="评级倍速" hidden>
         <span>评级倍速</span>

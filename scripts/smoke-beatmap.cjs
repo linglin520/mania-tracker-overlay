@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { once } = require('node:events');
+const { candidates, extrasResponse, exerciseExtras } = require('./smoke-map-extras.cjs');
 
 const example = { id: 5280625, set: 2425833, artist: 'Camellia', title: 'magical, very magical world', version: '[4K] farewell: to my memories' };
 const second = { id: 3758815, set: 1831212, artist: 'Hatsuki Yura', title: 'Black Princess', version: '[6K] Darkness' };
@@ -40,8 +41,10 @@ async function startFeed() {
 }
 
 function mapResponse(url) {
+  const extra = extrasResponse(url);
+  if (extra) return extra;
   const id = Number(url.searchParams.get('beatmapId'));
-  const map = [example, second].find(item => item.id === id);
+  const map = [example, second, ...candidates].find(item => item.id === id);
   if (!map) return null;
   const primaryDan = { family: 'ln', label: '13++' };
   const msd = map === example
@@ -50,7 +53,7 @@ function mapResponse(url) {
   if (url.pathname === '/api/snapshots/map-search-entry') {
     return Response.json({ entry: {
       beatmapId: map.id, beatmapsetId: map.set, artist: map.artist, title: map.title,
-      version: map.version, keyCount: map === example ? 4 : 6, status: 'ranked',
+      version: map.version, keyCount: map === second ? 6 : 4, status: 'ranked',
       stars: 8.5893, msd, primaryPattern: 'ln', patternTags: ['lntechnical'], dan: primaryDan
     } });
   }
@@ -98,11 +101,17 @@ async function exerciseMaps({ feed, js, until, visible, click, capture, win, liv
     await until("document.querySelector('#map-cover').naturalWidth > 1 && !document.querySelector('#map-cover').hidden", 'public beatmap cover');
     await capture('beatmap');
   }
+  await exerciseExtras({ js, until, visible, click, capture, win, live });
 
   feed.select(second);
   await shown(second);
   await until("document.querySelector('#map-ratings').textContent.includes('22.26')", 'ratings for the second difficulty');
   assert.match(await js("document.querySelector('#map-version').textContent"), /Darkness/);
+  if (!live) {
+    await click('map-draw');
+    await until("document.querySelector('#map-draw-status').dataset.state === 'empty'", 'no matches in this fixture pool');
+    assert.equal(await js("document.querySelectorAll('#map-draw-rows button[data-map-id]').length"), 0);
+  }
   await feed.disconnect();
   await until('!' + visible('map-card'), 'disconnected source clears stale map');
 
@@ -117,4 +126,4 @@ async function exerciseMaps({ feed, js, until, visible, click, capture, win, liv
   await shown(second);
 }
 
-module.exports = { startFeed, mapResponse, exerciseMaps };
+module.exports = { startFeed, mapResponse, exerciseMaps, example };

@@ -3,10 +3,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const stats = require('./stats.cjs');
 const { lookupBeatmap } = require('./map-stats.cjs');
+const { getMapScores, drawSimilarMaps } = require('./board-draw.cjs');
 const { startSelection } = require('./selection.cjs');
 const { launchLazer } = require('./lazer-launch.cjs');
 
 const isMac = process.platform === 'darwin';
+const isLinux = process.platform === 'linux';
+const ozonePlatform = app.commandLine.getSwitchValue('ozone-platform');
+const isWayland = isLinux && (ozonePlatform === 'wayland' ||
+  ((!ozonePlatform || ozonePlatform === 'auto') && (process.env.XDG_SESSION_TYPE === 'wayland' ||
+    (!process.env.DISPLAY && Boolean(process.env.WAYLAND_DISPLAY)))));
+if (isLinux) app.setDesktopName('io.github.linglin520.ManiaTrackerOverlay.desktop');
 const shortcut = isMac ? 'Control+Option+M' : 'Control+Alt+M';
 const windowLevel = isMac ? 'floating' : 'pop-up-menu';
 let panel;
@@ -33,23 +40,26 @@ function showPanel() {
     if (app.isReady()) createPanel();
     return;
   }
-  const target = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   if (isMac && app.isHidden()) app.show();
-  if (panel.isMinimized()) panel.restore();
-  if (screen.getDisplayMatching(panel.getBounds()).id !== target.id) placeOnDisplay(target);
+  if (!isWayland) {
+    if (panel.isMinimized()) panel.restore();
+    const target = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    if (screen.getDisplayMatching(panel.getBounds()).id !== target.id) placeOnDisplay(target);
+  }
   panel.show();
-  panel.setAlwaysOnTop(true, windowLevel);
+  if (!isWayland) panel.setAlwaysOnTop(true, windowLevel);
   panel.focus();
   panel.webContents.send('show-search');
 }
 
 function hidePanel() {
   if (isMac) app.hide();
+  else if (isWayland) panel.hide();
   else panel.minimize();
 }
 
 function togglePanel() {
-  if (panel && !panel.isDestroyed() && panel.isVisible() && !panel.isMinimized() && !(isMac && app.isHidden())) {
+  if (panel && !panel.isDestroyed() && panel.isVisible() && (isWayland || !panel.isMinimized()) && !(isMac && app.isHidden())) {
     hidePanel();
   } else {
     showPanel();
@@ -68,9 +78,10 @@ function createPanel() {
     show: false,
     icon: path.join(__dirname, 'ui', 'icon.png'),
     backgroundColor: '#211923',
-    alwaysOnTop: true,
+    alwaysOnTop: !isWayland,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: isWayland ? ['--mania-wayland'] : [],
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
@@ -84,12 +95,12 @@ function createPanel() {
   panel.on('restore', () => {
     // A window manager can finish its restore animation after Electron reports it.
     setTimeout(() => {
-      if (panel && !panel.isDestroyed() && panel.isVisible() && !panel.isMinimized()) {
+      if (!isWayland && panel && !panel.isDestroyed() && panel.isVisible() && !panel.isMinimized()) {
         panel.setAlwaysOnTop(true, windowLevel);
       }
     }, 400);
   });
-  placeOnDisplay(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()));
+  if (!isWayland) placeOnDisplay(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()));
   panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   panel.webContents.on('will-navigate', event => event.preventDefault());
   panel.once('ready-to-show', showPanel);
@@ -98,23 +109,46 @@ function createPanel() {
 
 function bindPanel() {
   const stateFile = path.join(app.getPath('userData'), 'last-player.txt');
+  const selectedFile = path.join(app.getPath('userData'), 'scoreboard-player.json');
+  let selectedPlayer = null;
+  let selectedSequence = 0;
+  try {
+    const saved = JSON.parse(fs.readFileSync(selectedFile, 'utf8'));
+    if (Number.isSafeInteger(saved?.id) && saved.id > 0 && typeof saved.username === 'string' && saved.username.trim()) {
+      selectedPlayer = { id: saved.id, username: saved.username };
+    }
+  } catch {
+    // The first explicit player search sets the scoreboard player.
+  }
   try {
     lastSearch = fs.readFileSync(stateFile, 'utf8').trim().slice(0, 64);
   } catch {
     lastSearch = '';
   }
   ipcMain.handle('get-last', () => lastSearch);
+  ipcMain.handle('get-selected-player', () => selectedPlayer);
   ipcMain.handle('get-selection', () => selection);
   ipcMain.handle('beatmap', (_event, input, rate) => lookupBeatmap(input, net.fetch, rate));
+  ipcMain.handle('map-scores', (_event, input, userId) => getMapScores(input, userId, net.fetch));
+  ipcMain.handle('recommend-maps', (_event, input) => drawSimilarMaps(input, net.fetch));
   ipcMain.handle('launch-lazer', () => launchLazer(panel));
   ipcMain.on('open-beatmap', (_event, id) => {
     if (Number.isSafeInteger(id) && id > 0) {
       shell.openExternal('https://mania-tracker.com/maps?map=' + id).catch(() => {});
     }
   });
-  ipcMain.handle('lookup', async (_event, query) => {
+  ipcMain.handle('lookup', async (_event, query, rememberForScores) => {
     const sequence = ++searchSequence;
+    const choice = rememberForScores === true ? ++selectedSequence : null;
     const profile = await stats.lookup(query, net.fetch);
+    if (choice === selectedSequence) {
+      selectedPlayer = { id: profile.id, username: profile.username };
+      try {
+        fs.writeFileSync(selectedFile, JSON.stringify(selectedPlayer), 'utf8');
+      } catch {
+        // Keep the selection in memory when the user data directory is read-only.
+      }
+    }
     if (sequence === searchSequence && lastSearch !== profile.username) {
       lastSearch = profile.username;
       try {
@@ -164,7 +198,9 @@ if (!app.requestSingleInstanceLock()) {
       dialog.showMessageBox(panel, {
         type: 'info',
         message: (isMac ? 'Control + Option + M' : 'Ctrl + Alt + M') + ' 当前不可用',
-        detail: '你可以从' + (isMac ? '程序坞' : '任务栏') + '打开面板，按 Esc 收起。释放这个快捷键后，重新启动面板即可。'
+        detail: isLinux
+          ? '从应用菜单重新打开面板，或再次运行同一个程序。请在系统快捷键设置中检查占用或授权。'
+          : '你可以从' + (isMac ? '程序坞' : '任务栏') + '打开面板，按 Esc 收起。释放这个快捷键后，重新启动面板即可。'
       });
     }
   });

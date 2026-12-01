@@ -17,16 +17,28 @@ let selection = { status: 'waiting', beatmapId: null };
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const guideKey = 'maniaTracker.guideCompleted.v1';
 const isMac = trackerBridge.platform === 'darwin';
+const isLinux = trackerBridge.platform === 'linux';
 if (isMac) {
   for (const key of document.querySelectorAll('[data-control]')) key.textContent = 'Control';
   for (const key of document.querySelectorAll('[data-option]')) key.textContent = 'Option';
 }
-const gameName = isMac ? 'macOS 版 osu!lazer' : (trackerBridge.platform === 'win32' ? 'Windows 版 osu!stable 或 lazer' : 'osu!');
+if (trackerBridge.nativeWayland) {
+  const shortcutHint = document.querySelector('footer span');
+  shortcutHint.textContent = '默认快捷键';
+  shortcutHint.title = '实际组合键以桌面快捷键设置为准';
+}
+const gameName = isLinux ? 'Linux 版 osu!lazer' : isMac ? 'macOS 版 osu!lazer' : 'Windows 版 osu!stable 或 lazer';
+const windowHint = trackerBridge.nativeWayland
+  ? 'Wayland 的位置和置顶由桌面窗口规则管理。用已授权的快捷键呼出面板，按 Esc 收起。再次运行程序也能呼出。'
+  : '用下面的快捷键呼出或收起面板，按 Esc 也能收起。拖动标题栏可调整位置。';
+const connectionHint = '先正常退出已开的 osu!lazer，再用「启动 osu!lazer」开启选谱连接。' +
+  (isLinux ? '连接后，在游戏中选择一张已上传的 osu!mania 谱面。' : 'Windows 的 osu!stable 可同时运行 tosu，使用默认端口 24050。');
+if (isLinux) byId('connection-hint').textContent = connectionHint;
 const steps = [
-  ['在选歌时呼出面板', '在 ' + gameName + ' 中，先选无边框或窗口化显示。用下面的快捷键呼出或收起面板，按 Esc 也能收起。拖动标题栏可调整位置。'],
-  ['连接游戏选谱', '先正常退出已开的 osu!lazer，再用「启动 osu!lazer」开启选谱连接。Windows 的 osu!stable 可同时运行 tosu，使用默认端口 24050。'],
-  ['查看当前难度', '在游戏里切到一张 osu!mania 谱面，面板会跟着显示星级、段位和各项原速评级。也可手动粘贴难度 ID 或带难度的 osu! 链接，点「恢复跟随」切回游戏。'],
-  ['查询玩家统计', '点「玩家统计」，输入用户名或数字 ID，可查 PP、4K / 7K 排名和键型能力。相同查询一分钟内使用缓存，「网站资料」可打开 Mania Tracker 原页。']
+  ['在选歌时呼出面板', '在 ' + gameName + ' 中，先选无边框或窗口化显示。' + windowHint],
+  ['连接游戏选谱', connectionHint],
+  ['查看当前难度', '选曲后，在「谱面信息」看评级，点「照这张再抽三张」找相近谱面。手动查谱可粘贴难度 ID 或 osu! 难度链接，点「恢复跟随」切回游戏。'],
+  ['查询玩家统计', '在「玩家统计」输入自己的用户名或 ID，可看 PP、排名和键型能力。回到当前谱面，点「成绩」就能对照个人成绩与站方常规榜。玩家统计一分钟内使用缓存。']
 ];
 const format = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
 const twoDecimals = new Intl.NumberFormat('zh-CN', {
@@ -217,7 +229,7 @@ function errorMessage(error, fallback) {
   return /[\u3400-\u9fff]/u.test(message) ? message : fallback;
 }
 
-async function search(query) {
+async function search(query, rememberForScores = false) {
   const current = ++requestNumber;
   playerId = undefined;
   profile.hidden = true;
@@ -229,8 +241,12 @@ async function search(query) {
   skillsStatus.classList.add('loading');
   let data;
   try {
-    data = await trackerBridge.lookup(query);
+    data = await trackerBridge.lookup(query, rememberForScores);
     if (current !== requestNumber) return;
+    if (rememberForScores) {
+      selectedPlayerRevision++;
+      mapResults.setPlayer({ id: data.id, username: data.username });
+    }
     notice.classList.remove('loading');
     showProfile(data);
     if (currentView === 'player') document.querySelector('main').scrollTop = 0;
@@ -260,7 +276,7 @@ form.addEventListener('submit', (event) => {
       closeGuide();
       input.focus();
     }
-    search(query);
+    search(query, true);
   }
   else input.focus();
 });
@@ -292,6 +308,7 @@ function selectView(view) {
   if (!changed) return;
   if (!guide.hidden) closeGuide();
   document.querySelector('main').scrollTop = 0;
+  if (view === 'map') mapResults.loadScores();
 }
 for (const name of ['map', 'player']) {
   const tab = byId('tab-' + name);
@@ -342,9 +359,25 @@ let retryInput = null;
 let selectionTimer;
 let activeRate = 1;
 let speedTarget = null;
+let selectedPlayerRevision = 0;
+const mapResults = createMapResults({
+  bridge: trackerBridge,
+  viewIsActive: () => currentView === 'map',
+  choosePlayer: () => { selectView('player'); focusSearch(); },
+  openRecommendation: id => {
+    mapInput.value = String(id);
+    manualLookup(id);
+    document.querySelector('main').scrollTop = 0;
+    byId('tab-map').focus({ preventScroll: true });
+  },
+  onTabChange: updateSpeedButtons
+});
+trackerBridge.getSelectedPlayer().then(player => {
+  if (!selectedPlayerRevision && player) mapResults.setPlayer(player);
+}).catch(() => {});
 
 function updateSpeedButtons() {
-  byId('map-speeds').hidden = !speedTarget;
+  byId('map-speeds').hidden = !speedTarget || !mapResults.infoVisible;
   for (const button of byId('map-speeds').querySelectorAll('[data-rate]')) {
     button.setAttribute('aria-pressed', String(Number(button.dataset.rate) === activeRate));
   }
@@ -461,6 +494,7 @@ function showMap(data) {
   tags.hidden = !tags.childElementCount;
   byId('map-message').hidden = true;
   mapCard.hidden = false;
+  mapResults.setMap(data.id);
   enterMotion(mapCard);
 }
 
@@ -472,6 +506,7 @@ byId('map-source').addEventListener('click', () => {
 
 function clearMap(message, loading = false) {
   mapRevision++;
+  mapResults.clear();
   clearTimeout(selectionTimer);
   displayedId = null;
   speedTarget = null;

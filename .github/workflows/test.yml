@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing draft release tag for the three verified ZIPs
+        description: Existing draft release tag for the four verified desktop packages
         required: true
         type: string
 permissions:
@@ -52,6 +52,36 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+  linux:
+    name: Linux x64 (X11)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install X11 test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y xvfb xauth xdotool x11-utils openbox
+      - run: npm ci
+      - run: npm test
+      - name: Run the Electron UI on X11
+        run: xvfb-run -a npm run test:smoke
+      - run: npm run package:linux
+      - name: Launch the extracted Linux application and toggle its window
+        run: |
+          xvfb-run -a bash -ec 'openbox >"$RUNNER_TEMP/mania-openbox.log" 2>&1 & bash scripts/smoke-linux-package.sh'
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: verified-linux-x64-package
+          path: dist/Mania-Tracker-Overlay-Linux-x64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
   macos:
     name: macOS ${{ matrix.arch }}
     strategy:
@@ -92,7 +122,7 @@ jobs:
           retention-days: 1
   attach:
     if: github.event_name == 'workflow_dispatch'
-    needs: [test, macos]
+    needs: [test, macos, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -102,7 +132,7 @@ jobs:
           pattern: verified-*-package
           path: dist
           merge-multiple: true
-      - name: Attach the three tested packages to the matching draft release
+      - name: Attach the four tested packages to the matching draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -113,6 +143,7 @@ jobs:
             dist/Mania-Tracker-Overlay-Windows-x64.zip
             dist/Mania-Tracker-Overlay-macOS-arm64.zip
             dist/Mania-Tracker-Overlay-macOS-x64.zip
+            dist/Mania-Tracker-Overlay-Linux-x64.tar.gz
           )
           for zip in "${packages[@]}"; do test -s "$zip"; done
           gh release view --json isDraft,targetCommitish -- "$RELEASE_TAG" |

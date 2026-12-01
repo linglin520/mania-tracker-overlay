@@ -1,6 +1,6 @@
 # Mania Tracker 选谱与玩家统计浮层
 
-在 osu!mania 选歌界面切换难度，浮层会按当前谱面 ID 显示 Mania Tracker 的原速总评、估算段位和键型分项。切到「玩家统计」还能查玩家的 PP 和排名。macOS 上配合 osu!lazer 使用，Windows 上可配合 osu!stable 或 osu!lazer 使用。
+在 osu!mania 选歌界面切换难度，浮层会按当前谱面 ID 显示 Mania Tracker 的原速总评、估算段位和键型分项。切到「玩家统计」还能查玩家的 PP 和排名。Linux 和 macOS 上配合 osu!lazer 使用，Windows 上可配合 osu!stable 或 osu!lazer 使用。
 
 <p>
   <img src="docs/beatmap.png" width="280" alt="当前谱面的封面、原速难度总评和分项评级">
@@ -14,20 +14,37 @@
 | Apple 芯片 Mac（M 系列，arm64） | [macOS Apple Silicon 版](https://github.com/linglin520/mania-tracker-overlay/releases/latest/download/Mania-Tracker-Overlay-macOS-arm64.zip) | **Control + Option + M** |
 | Intel Mac（x86_64） | [macOS Intel 版](https://github.com/linglin520/mania-tracker-overlay/releases/latest/download/Mania-Tracker-Overlay-macOS-x64.zip) | **Control + Option + M** |
 | Windows x64 | [Windows 便携版](https://github.com/linglin520/mania-tracker-overlay/releases/latest/download/Mania-Tracker-Overlay-Windows-x64.zip) | **Ctrl + Alt + M** |
+| Linux x86_64 | [Linux 原生版](https://github.com/linglin520/mania-tracker-overlay/releases/latest/download/Mania-Tracker-Overlay-Linux-x64.tar.gz) | **Ctrl + Alt + M** |
 
 **macOS 13 Ventura 或更新版本。** 在苹果菜单的「关于本机」查看芯片或处理器型号，选对应的 ZIP。解压后，将 `Mania Tracker Overlay.app` 拖入「应用程序」并打开。发行包采用本地签名，尚未经过 Apple 公证。如果系统首次打开时提示无法验证开发者，请先确认下载来源，再到「系统设置 → 隐私与安全性」为这个应用选择「仍要打开」。[Apple 的打开说明](https://support.apple.com/zh-cn/102445)
 
 **Windows。** 解压整个文件夹，运行其中的 `ManiaTrackerOverlay.exe`。
 
+**Linux。** 在下载目录执行下面两行，或通过文件管理器解压后打开 `ManiaTrackerOverlay`。如果想从应用菜单启动，将解压的文件夹放到常用位置，再运行里面的 `install-desktop.sh`。这会为当前用户和这份程序注册桌面入口。
+
+```sh
+tar -xzf Mania-Tracker-Overlay-Linux-x64.tar.gz
+./Mania-Tracker-Overlay/ManiaTrackerOverlay
+```
+
+X11 支持置顶和全局快捷键。在 Wayland 下，置顶和窗口位置由桌面环境管理，全局快捷键取决于桌面对快捷键门户的支持和授权。安装桌面入口后若快捷键仍不可用，可从应用菜单重新呼出，或再次运行同一个程序。
+
 ## 跟随游戏选谱
 
-**osu!lazer（Mac 和 Windows）**。如果游戏已经打开，先正常退出。打开浮层，在「当前谱面」点「启动 osu!lazer」。这个入口只为本次启动设置 `OSU_WEBSOCKET_SERVER=1`，用来启用游戏自带的本地选谱接口。进入 mania 选歌界面，再切换到另一个难度，面板会跟着更新。请使用支持选谱消息的新版 lazer，本项目使用官方 2026.1117.0-lazer 验证。平时也可以用同样的环境变量自行启动游戏。[osu!lazer 桌面端实现](https://github.com/ppy/osu/tree/2026.1117.0-lazer/osu.Desktop/IPC)
+**osu!lazer（Linux、Mac 和 Windows）**。如果游戏已经打开，先正常退出。打开浮层，在「当前谱面」点「启动 osu!lazer」。这个入口只为本次启动设置 `OSU_WEBSOCKET_SERVER=1`，用来启用游戏自带的本地选谱接口。Linux 上可选择官方 `osu.AppImage`，并在文件属性里赋予它执行权限。进入 mania 选歌界面，再切换到另一个难度，面板会跟着更新。请使用支持选谱消息的新版 lazer，本项目使用官方 2026.1117.0-lazer 验证。平时也可以用同样的环境变量自行启动游戏。[osu!lazer 桌面端实现](https://github.com/ppy/osu/tree/2026.1117.0-lazer/osu.Desktop/IPC)
 
 **osu!stable（Windows）**。运行 osu!stable 和 [tosu](https://github.com/tosuapp/tosu)，保留 tosu 的默认本机端口 `24050`。在 mania 选歌界面切换难度即可。浮层读取 tosu 的本地数据接口。
 
 **手动查谱。** 可以直接输入难度 ID，例如 `5280625`，也可以粘贴 [带具体难度的 osu! 链接](https://osu.ppy.sh/beatmapsets/2425833#mania/5280625)。同一首歌的各个难度有各自的 ID。手查时面板会停在这张谱，恢复跟随后会回到游戏当前的选择。
 
 谱面卡的星数是 osu! 星级，大号数字是 Mania Tracker 在所选倍速下的难度总评。评级区另列出站点提供的段位和分项，如 LN、耐力和技巧。默认查询原速 1.00×。切换到 0.75× 或 1.50× 会向站点查询该倍速的评级。未上传的本地图没有可查询的线上难度 ID。已上传但尚未收录或分析的图，会显示对应的数据状态。[示例谱面的 Mania Tracker 原页](https://mania-tracker.com/maps?map=5280625)
+
+## 看这张谱的成绩，或找下一首
+
+- **查自己在这张谱排第几。** 先去「玩家统计」输入自己的用户名并查询，再回「当前谱面」打开「成绩」。面板按 Mania Tracker 的站方名次显示前十名，也会显示所选玩家的个人成绩。常规榜使用 lazer 准确率排序。即使排在前十名之外，也能查看站点返回的个人名次。无需登录，也可以查朋友。切换评级预览倍速不会筛选成绩榜。
+- **找同类练习谱。** 在「谱面信息」抽取相似谱面。浮层从 Mania Tracker 的收藏池中抽选，再核对每个具体难度的键数、主键型和原速 osu! 星级。星级范围是当前谱面上下各 1★，最多显示三个不同谱面集。符合条件的图较少时会少于三张。点一张即可预览评级，点「恢复跟随」回到游戏当前选中的难度。
+
+<img src="docs/scoreboard.png" width="320" alt="实例谱面的常规榜，展示站方名次、Mods、准确率和 PP">
 
 ## 查询玩家
 
@@ -54,7 +71,7 @@
 
 ## 数据来源
 
-开启跟随后，浮层从本机的游戏或 tosu 读取选中的难度 ID，使用这个 ID 向 Mania Tracker 查询谱面资料，并从 osu! 图片服务载入封面。查询玩家会分别载入概况和技能。结果使用站点快照，刚打完的成绩可能要等站点更新才会出现。上次成功查询的玩家名会保存在本机，方便下次打开。
+开启跟随后，浮层从本机的游戏或 tosu 读取选中的难度 ID，使用这个 ID 向 Mania Tracker 查询谱面资料，并从 osu! 图片服务载入封面。查询玩家会分别载入概况和技能。结果使用站点快照，刚打完的成绩可能要等站点更新才会出现。上次查询成功的玩家名，以及你手动选来查看成绩的玩家 ID 和名字，会保存在本机。
 
 [Mania Tracker](https://mania-tracker.com/) · [玩家资料示例](https://mania-tracker.com/player/linknm) · [站点源码](https://github.com/aleju03/mania-hub)
 
@@ -71,4 +88,4 @@ npm ci
 npm start
 ```
 
-运行 `npm test` 检查数据解析、错误处理和缓存，运行 `npm run test:smoke` 检查 Electron 面板交互。macOS 使用与芯片架构匹配的 Node.js，运行 `npm run package:mac` 可以在 `dist/` 生成当前架构的 ZIP。Windows x64 的打包命令是 `npm run package:win`。
+运行 `npm test` 检查数据解析、错误处理和缓存，运行 `npm run test:smoke` 检查 Electron 面板交互。macOS 使用与芯片架构匹配的 Node.js，运行 `npm run package:mac` 可以在 `dist/` 生成当前架构的 ZIP。Windows x64 使用 `npm run package:win`，Linux x86_64 使用 `npm run package:linux`。

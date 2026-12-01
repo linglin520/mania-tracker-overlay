@@ -1,11 +1,11 @@
 {
   "name": "mania-tracker-overlay",
   "productName": "Mania Tracker Overlay",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "license": "MIT",
   "author": "linglin520",
-  "description": "适用于 macOS 和 Windows 的 osu!mania 实时谱面评级与玩家统计浮层",
+  "description": "适用于 macOS、Windows 和 Linux 的 osu!mania 实时谱面评级与玩家统计浮层",
   "main": "main.cjs",
   "files": [
     "package.json",
@@ -13,6 +13,7 @@
     "preload.cjs",
     "stats.cjs",
     "map-stats.cjs",
+    "board-draw.cjs",
     "selection.cjs",
     "lazer-selection.cjs",
     "lazer-launch.cjs",
@@ -23,7 +24,8 @@
     "test": "node --test tests/*.test.cjs",
     "test:smoke": "node scripts/smoke.cjs",
     "package:win": "node scripts/package.cjs",
-    "package:mac": "node scripts/package-mac.cjs"
+    "package:mac": "node scripts/package-mac.cjs",
+    "package:linux": "node scripts/package-linux.cjs"
   },
   "devDependencies": {
     "electron": "45.5.0"
