@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+  <title>Four mania note lanes</title>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="#ff66aa"/>
+  <rect x="3.5" y="3.5" width="57" height="57" rx="12.5" fill="#321f30"/>
+
+  <!-- Notes descend towards the four receptors at the bottom. -->
+  <g fill="#ff66aa">
+    <rect x="9" y="25" width="9" height="10" rx="2.5"/>
+    <rect x="21.5" y="12" width="9" height="16" rx="2.5"/>
+    <rect x="34" y="30" width="9" height="7" rx="2.5"/>
+    <rect x="46.5" y="17" width="9" height="9" rx="2.5"/>
+  </g>
+  <g fill="#fff1f7">
+    <rect x="9" y="43" width="9" height="8" rx="2"/>
+    <rect x="21.5" y="43" width="9" height="8" rx="2"/>
+    <rect x="34" y="43" width="9" height="8" rx="2"/>
+    <rect x="46.5" y="43" width="9" height="8" rx="2"/>
+  </g>
+</svg>

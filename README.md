@@ -2,6 +2,11 @@
 
 在 Windows x64 上玩 osu!stable 或 osu!lazer 时，可以在游戏画面上查询 Mania Tracker 的玩家统计。浮层是单独运行的置顶窗口，两个客户端使用同一个程序。
 
+<p>
+  <img src="docs/guide.png" width="280" alt="首次启动的四键轨道新手指南">
+  <img src="docs/player-panel.png" width="280" alt="玩家概况、键数排名和键型评级">
+</p>
+
 ## 开始使用
 
 1. 在 [GitHub Releases](https://github.com/linglin520/mania-tracker-overlay/releases/latest) 下载 `Mania-Tracker-Overlay-Windows-x64.zip`，解压整个文件夹，再运行其中的 `ManiaTrackerOverlay.exe`。直接下载这个便携版即可使用。
@@ -19,8 +24,6 @@
 
 “网站资料”会在默认浏览器打开这名玩家的 Mania Tracker 页面。在选歌或结算时查完，按 Esc 即可收起面板。
 
-![浮层显示 linknm 的真实玩家概况、分键数排名和 6K 键型评级](docs/player-panel.png)
-
 ## 常见情况
 
 - **游戏里看不到面板。** 在 osu! 的图形设置里选窗口化或无边框模式。通过任务栏打开面板，再把它拖到游戏所在的显示器上。下次用快捷键呼出时，面板会跟随鼠标所在的显示器。
@@ -34,7 +37,7 @@
 
 [Mania Tracker](https://mania-tracker.com/) · [玩家资料示例](https://mania-tracker.com/player/linknm) · [站点源码](https://github.com/aleju03/mania-hub)
 
-这是独立的第三方工具。项目代码使用 [MIT 许可证](LICENSE)，打包的 Electron 和 Chromium 随附各自的许可文件。
+这是独立的第三方工具。项目代码使用 [MIT 许可证](LICENSE)。界面内置的 Nunito 字体遵循 [SIL Open Font License](docs/Nunito-OFL.txt)，打包的 Electron 和 Chromium 随附各自的许可文件。
 
 ## 从源码运行
 

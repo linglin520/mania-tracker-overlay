@@ -41,7 +41,8 @@ function createPanel() {
     minHeight: 340,
     frame: false,
     show: false,
-    backgroundColor: '#141820',
+    icon: path.join(__dirname, 'ui', 'icon.png'),
+    backgroundColor: '#211923',
     alwaysOnTop: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
