@@ -6,8 +6,11 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https://assets.ppy.sh; base-uri 'none'; form-action 'none'">
   <title>Mania Tracker 谱面与玩家统计</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="about.css">
   <script src="map-results.js" defer></script>
+  <script src="rework.js" defer></script>
   <script src="renderer.js" defer></script>
+  <script src="about.js" defer></script>
 </head>
 <body>
   <header>
@@ -20,6 +23,7 @@
   </header>
   <nav class="view-tabs" role="tablist" aria-label="查看内容">
     <button type="button" id="tab-map" role="tab" aria-selected="true" aria-controls="map-panel">当前谱面</button>
+    <button type="button" id="tab-rework" role="tab" aria-selected="false" aria-controls="rework-panel" tabindex="-1">Rework</button>
     <button type="button" id="tab-player" role="tab" aria-selected="false" aria-controls="player-panel" tabindex="-1">玩家统计</button>
   </nav>
   <main>
@@ -133,6 +137,96 @@
         <button type="button" data-rate="1.5" aria-pressed="false">1.50×</button>
       </div>
     </div>
+    <div id="rework-panel" role="tabpanel" aria-labelledby="tab-rework" hidden>
+      <div class="rw-tools">
+        <span id="rework-status" data-state="waiting" role="status">等待连接游戏</span>
+        <div class="rw-tools-actions">
+          <small id="rework-id"></small>
+          <button id="rework-reset" type="button" hidden>重置设置</button>
+        </div>
+      </div>
+      <div id="rework-controls" role="group" aria-label="Rework 计算设置" hidden>
+        <div class="rw-rate-row">
+          <label for="rework-rate">倍速</label>
+          <div class="rw-rate-input">
+            <input id="rework-rate" type="number" inputmode="decimal" min="0.25" max="3" step="0.001" value="1" aria-describedby="rework-validation" required>
+            <span aria-hidden="true">×</span>
+          </div>
+          <div id="rework-rates" role="group" aria-label="倍速预设">
+            <button type="button" aria-pressed="false" data-rate="0.75">HT <b>0.75</b></button>
+            <button type="button" aria-pressed="true" data-rate="1">NM <b>1.00</b></button>
+            <button type="button" aria-pressed="false" data-rate="1.5">DT <b>1.50</b></button>
+          </div>
+        </div>
+        <div class="rw-options">
+          <label for="rework-od-mode">OD
+            <select id="rework-od-mode">
+              <option value="default">谱面默认</option>
+              <option value="HR">HR</option>
+              <option value="EZ">EZ</option>
+              <option value="custom">自定义</option>
+            </select>
+          </label>
+          <label for="rework-od" id="rework-od-field" hidden>自定义 OD
+            <input id="rework-od" type="number" inputmode="decimal" min="-15" max="15" step="any" aria-describedby="rework-validation" required disabled>
+          </label>
+          <label for="rework-conversion">转换
+            <select id="rework-conversion">
+              <option value="">无</option>
+              <option value="IN">IN</option>
+              <option value="HO">HO</option>
+            </select>
+          </label>
+        </div>
+        <p id="rework-validation" role="status" hidden></p>
+      </div>
+      <div id="rework-result">
+        <p id="rework-message" role="status" hidden></p>
+        <div id="rework-feedback" hidden>
+          <button id="rework-retry" type="button">重新读取</button>
+        </div>
+        <article id="rework-card" aria-labelledby="rework-title" aria-busy="false" hidden>
+          <div class="rw-identity">
+            <img alt="" id="rework-cover" referrerpolicy="no-referrer" hidden>
+            <div class="rw-chart">
+              <p id="rework-artist" hidden></p>
+              <h1 id="rework-title"></h1>
+              <p id="rework-version" hidden></p>
+            </div>
+            <span id="rework-mode" hidden></span>
+          </div>
+          <div class="rw-highlight">
+            <div class="rw-sr">
+              <span>Rework 星级</span>
+              <b id="rework-stars">—</b>
+            </div>
+            <div class="rw-estimate">
+              <span id="rework-dan-caption">预估难度</span>
+              <strong id="rework-dan">—</strong>
+            </div>
+          </div>
+          <dl class="rw-facts">
+            <div><dt>LN%</dt><dd id="rework-ln">—</dd></div>
+            <div><dt>Keys</dt><dd id="rework-keys">—</dd></div>
+            <div><dt>Mods</dt><dd id="rework-mods">—</dd></div>
+            <div><dt>OD</dt><dd id="rework-effective-od">—</dd></div>
+          </dl>
+          <section class="rw-patterns" aria-labelledby="rework-pattern-title">
+            <div class="rw-pattern-heading">
+              <h2 id="rework-pattern-title">键型分布</h2>
+              <small id="rework-pattern-scale" title="最大键型的强度设为 100%">相对强度</small>
+            </div>
+            <ol id="rework-clusters" hidden></ol>
+            <p id="rework-pattern-empty">暂无键型数据</p>
+          </section>
+          <dl class="rw-comparison">
+            <div><dt>osu! 星级</dt><dd id="rework-official">—</dd></div>
+            <div><dt title="以相同设置计算的 Rework 星级减去 osu! 星级">星级变化</dt><dd id="rework-delta">—</dd></div>
+          </dl>
+          <p id="rework-source" hidden></p>
+        </article>
+      </div>
+    </div>
     <div id="player-panel" role="tabpanel" aria-labelledby="tab-player" hidden>
   <form id="lookup" role="search">
     <label for="query">查询玩家</label>
@@ -179,6 +273,7 @@
     </article>
     </div>
   </main>
-  <footer><span>显示 / 隐藏</span><kbd data-control>Ctrl</kbd><small>+</small><kbd data-option>Alt</kbd><small>+</small><kbd>M</kbd></footer>
+  <footer><span>显示 / 隐藏</span><kbd data-control>Ctrl</kbd><small>+</small><kbd data-option>Alt</kbd><small>+</small><kbd>M</kbd><button id="about-open" type="button" aria-haspopup="dialog" aria-controls="about-dialog">关于</button></footer>
+  <dialog id="about-dialog" aria-labelledby="about-title"></dialog>
 </body>
 </html>

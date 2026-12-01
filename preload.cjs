@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('tracker', {
   platform: process.platform,
+  version: process.argv.find(arg => arg.startsWith('--mania-overlay-version='))?.split('=')[1],
   nativeWayland: process.argv.includes('--mania-wayland'),
   lookup: (query, rememberForScores = false) => ipcRenderer.invoke('lookup', query, rememberForScores),
   skills: id => ipcRenderer.invoke('skills', id),
@@ -9,6 +10,8 @@ contextBridge.exposeInMainWorld('tracker', {
   getSelectedPlayer: () => ipcRenderer.invoke('get-selected-player'),
   getSelection: () => ipcRenderer.invoke('get-selection'),
   beatmap: (input, rate = 1) => ipcRenderer.invoke('beatmap', input, rate),
+  rework: (input, rate = 1, options = {}) => ipcRenderer.invoke('rework', input, rate, options),
+  openProject: () => ipcRenderer.invoke('open-project'),
   mapScores: (id, userId = null) => ipcRenderer.invoke('map-scores', id, userId),
   recommendMaps: id => ipcRenderer.invoke('recommend-maps', id),
   launchLazer: () => ipcRenderer.invoke('launch-lazer'),

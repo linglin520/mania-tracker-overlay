@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { once } = require('node:events');
 const { candidates, extrasResponse, exerciseExtras } = require('./smoke-map-extras.cjs');
+const { sampleStars, reworkFixture } = require('./smoke-rework.cjs');
 
 const example = { id: 5280625, set: 2425833, artist: 'Camellia', title: 'magical, very magical world', version: '[4K] farewell: to my memories' };
 const second = { id: 3758815, set: 1831212, artist: 'Hatsuki Yura', title: 'Black Princess', version: '[6K] Darkness' };
@@ -41,6 +42,8 @@ async function startFeed() {
 }
 
 function mapResponse(url) {
+  const rework = reworkFixture(url);
+  if (rework) return rework;
   const extra = extrasResponse(url);
   if (extra) return extra;
   const id = Number(url.searchParams.get('beatmapId'));
@@ -54,7 +57,8 @@ function mapResponse(url) {
     return Response.json({ entry: {
       beatmapId: map.id, beatmapsetId: map.set, artist: map.artist, title: map.title,
       version: map.version, keyCount: map === second ? 6 : 4, status: 'ranked',
-      stars: 8.5893, msd, primaryPattern: 'ln', patternTags: ['lntechnical'], dan: primaryDan
+      ...sampleStars, ...(map === second ? { stars: 6.68393, sunnyStars: 7.37 } : {}),
+      msd, primaryPattern: 'ln', patternTags: ['lntechnical'], dan: primaryDan
     } });
   }
   if (url.pathname === '/api/chart-analysis') {
@@ -126,4 +130,4 @@ async function exerciseMaps({ feed, js, until, visible, click, capture, win, liv
   await shown(second);
 }
 
-module.exports = { startFeed, mapResponse, exerciseMaps, example };
+module.exports = { startFeed, mapResponse, exerciseMaps, example, second };

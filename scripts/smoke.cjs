@@ -8,9 +8,11 @@ const { once } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { mock } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
-const { startFeed, mapResponse, exerciseMaps, example } = require('./smoke-beatmap.cjs');
+const { startFeed, mapResponse, exerciseMaps, example, second } = require('./smoke-beatmap.cjs');
 const { exercisePersonal } = require('./smoke-map-extras.cjs');
+const { reworkFileFixture, exerciseRework, exerciseAbout } = require('./smoke-rework.cjs');
 
 if (!process.versions.electron) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'mania-overlay-smoke-'));
@@ -35,6 +37,9 @@ if (!process.versions.electron) {
 
 function fixture(request) {
   const url = new URL(request.url);
+  if (url.origin === 'https://osu.ppy.sh' && /^\/osu\/\d+$/.test(url.pathname)) {
+    return reworkFileFixture(url, [example, { ...second, keyCount: 6 }]);
+  }
   if (url.origin === 'https://assets.ppy.sh') {
     const pixel = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
     return new Response(pixel, { headers: { 'Content-Type': 'image/gif' } });
@@ -76,6 +81,11 @@ async function run() {
   try {
     feed = await startFeed();
     app.setPath('userData', process.env.SMOKE_PROFILE);
+    // This run exercises the real tosu polling path even when lazer is open on the host.
+    mock.method(require('../lazer-selection.cjs'), 'startLazerSelection', onChange => {
+      onChange({ status: 'waiting', beatmapId: null, source: 'lazer' });
+      return () => {};
+    });
     if (!live) app.whenReady().then(() => session.defaultSession.protocol.handle('https', fixture));
     require('../main.cjs');
     await app.whenReady();
@@ -127,6 +137,8 @@ async function run() {
     await loaded;
     await until(visible('help') + ' && !' + visible('guide') + " && typeof window.tracker === 'object'", 'guide dismissed after reload');
     await exerciseMaps({ feed, js, until, visible, click, capture, win, live });
+    await exerciseRework({ feed, js, until, visible, click, capture, win, live, example, second });
+    await exerciseAbout({ js, until, click, win });
     await click('help');
     await click('guide-example');
 
@@ -177,14 +189,16 @@ async function run() {
     }
     assert.deepEqual(errors, []);
     await feed.disconnect();
-    console.log('PASS: guide, profile, skills, map selection, scores, similar charts, manual lookup and reconnect (simulated local tosu; ' + (live ? 'live Mania Tracker' : 'fixture API + 404') + ')');
+    console.log('PASS: guide, profile, skills, map selection, scores, similar charts, Rework, About, manual lookup and reconnect (simulated local tosu; ' + (live ? 'live Mania Tracker' : 'fixture API + 404') + ')');
     app.quit();
   } catch (error) {
     console.error(error);
     await feed?.disconnect();
     for (const win of BrowserWindow.getAllWindows()) {
       console.error(win.webContents.getURL(), await win.webContents.executeJavaScript(
-        "({title:document.title, guide:document.querySelector('#guide')?.hidden, bridge:typeof window.tracker, notice:document.querySelector('#notice')?.textContent, selection:document.querySelector('#selection-status')?.textContent, mapNotice:document.querySelector('#map-notice')?.textContent, mapTitle:document.querySelector('#map-title')?.textContent, mapRating:document.querySelector('#map-rating')?.textContent, ratings:document.querySelector('#map-ratings')?.textContent})"
+        `({title:document.title, guide:document.querySelector('#guide')?.hidden, bridge:typeof window.tracker, notice:document.querySelector('#notice')?.textContent, selection:document.querySelector('#selection-status')?.textContent, mapNotice:document.querySelector('#map-notice')?.textContent, mapTitle:document.querySelector('#map-title')?.textContent, mapRating:document.querySelector('#map-rating')?.textContent, ratings:document.querySelector('#map-ratings')?.textContent,
+          rework: document.querySelector('#rework-status')?.dataset.state,
+          reworkPanel: document.querySelector('#rework-panel')?.innerText})`
       ).catch(() => 'Window unavailable'));
     }
     app.exit(1);

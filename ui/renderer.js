@@ -13,6 +13,8 @@ const guide = byId('guide');
 const guideTitle = byId('guide-title');
 const mapInput = byId('map-query');
 let currentView = 'map';
+const views = ['map', 'rework', 'player'];
+const reworkPanel = createReworkPanel(trackerBridge);
 let selection = { status: 'waiting', beatmapId: null };
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const guideKey = 'maniaTracker.guideCompleted.v1';
@@ -37,7 +39,7 @@ if (isLinux) byId('connection-hint').textContent = connectionHint;
 const steps = [
   ['在选歌时呼出面板', '在 ' + gameName + ' 中，先选无边框或窗口化显示。' + windowHint],
   ['连接游戏选谱', connectionHint],
-  ['查看当前难度', '选曲后，在「谱面信息」看评级，点「照这张再抽三张」找相近谱面。手动查谱可粘贴难度 ID 或 osu! 难度链接，点「恢复跟随」切回游戏。'],
+  ['查看当前难度', '在「谱面信息」看评级或抽相近谱面。手查后点「恢复跟随」回到游戏。想看另一种打谱条件？切到 Rework，调整倍速、OD 或长条转换，看看星级怎样变化。'],
   ['查询玩家统计', '在「玩家统计」输入自己的用户名或 ID，可看 PP、排名和键型能力。回到当前谱面，点「成绩」就能对照个人成绩与站方常规榜。玩家统计一分钟内使用缓存。']
 ];
 const format = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
@@ -286,7 +288,7 @@ byId('open-profile').addEventListener('click', () => {
 byId('hide').addEventListener('click', () => trackerBridge.hide());
 byId('quit').addEventListener('click', () => trackerBridge.quit());
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !event.isComposing) {
+  if (event.key === 'Escape' && !event.isComposing && !document.querySelector('dialog[open]')) {
     event.preventDefault();
     trackerBridge.hide();
   }
@@ -298,7 +300,7 @@ function focusSearch() {
 function selectView(view) {
   const changed = currentView !== view;
   currentView = view;
-  for (const name of ['map', 'player']) {
+  for (const name of views) {
     const active = name === view;
     const tab = byId('tab-' + name);
     tab.setAttribute('aria-selected', String(active));
@@ -306,24 +308,27 @@ function selectView(view) {
     byId(name + '-panel').hidden = !active;
   }
   if (!changed) return;
+  reworkPanel.setActive(view === 'rework');
   if (!guide.hidden) closeGuide();
   document.querySelector('main').scrollTop = 0;
   if (view === 'map') mapResults.loadScores();
 }
-for (const name of ['map', 'player']) {
+for (const [index, name] of views.entries()) {
   const tab = byId('tab-' + name);
   tab.addEventListener('click', () => { selectView(name); tab.focus(); });
   tab.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const target = event.key === 'Home' ? 'map' : event.key === 'End' ? 'player' : (name === 'map' ? 'player' : 'map');
+    const offset = event.key === 'ArrowLeft' ? -1 : 1;
+    const target = event.key === 'Home' ? views[0] : event.key === 'End' ? views.at(-1) : views[(index + offset + views.length) % views.length];
     selectView(target);
     byId('tab-' + target).focus();
   });
 }
 trackerBridge.onShow(() => {
+  if (document.querySelector('dialog[open]')) return;
   if (guide.hidden && currentView === 'player') focusSearch();
-  else if (guide.hidden) byId('tab-map').focus({ preventScroll: true });
+  else if (guide.hidden) byId('tab-' + currentView).focus({ preventScroll: true });
   else if (document.activeElement === document.body) guideTitle.focus();
 });
 let guideCompleted = false;
@@ -646,12 +651,14 @@ byId('guide-launch').addEventListener('click', launchGame);
 trackerBridge.onSelection(next => {
   selectionRevision++;
   selection = next;
+  reworkPanel.setSelection(next);
   applyGameSelection();
 });
 applyGameSelection();
 trackerBridge.getSelection().then(initial => {
   if (!selectionRevision) {
     selection = initial;
+    reworkPanel.setSelection(initial);
     applyGameSelection();
   }
 }).catch(() => {});

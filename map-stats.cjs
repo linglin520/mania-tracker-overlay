@@ -91,7 +91,6 @@ function patternClusters(clusters, rate) {
 }
 
 function normalizeMap(id, entry, detail, variant, rate, analysisStatus) {
-  if (entry.beatmapId !== id || !text(entry.title) || !text(entry.version)) throw new Error('Mania Tracker 返回的谱面难度不匹配或资料不完整。');
   const keyCount = number(entry.keyCount) ?? number(detail?.keyCount);
   const prism = [6, 7, 8].includes(keyCount);
   const hasLn = keyCount === 4 || prism;
@@ -163,16 +162,36 @@ function cachedJson(path, transport) {
   return record.result;
 }
 
+async function getMapCatalogEntry(input, transport = globalThis.fetch) {
+  const id = parseBeatmapId(input);
+  const catalog = await cachedJson(`snapshots/map-search-entry?beatmapId=${id}`, transport);
+  if (!catalog || catalog.entry === null) {
+    throw new Error('Mania Tracker 尚未收录这个难度，请核对谱面 ID。');
+  }
+  const entry = catalog.entry;
+  if (entry?.beatmapId !== id || !text(entry.title) || !text(entry.version)) {
+    const error = new Error('Mania Tracker 返回的谱面难度不匹配或资料不完整。');
+    error.code = 'INVALID_CATALOG_ENTRY';
+    throw error;
+  }
+  return entry;
+}
+
+function getMapChartAnalysis(id, rate, transport) {
+  const query = `beatmapId=${id}`;
+  const path = rate === 1 ? `chart-analysis?${query}` : `chart-analysis/rate?${query}&rate=${rate.toFixed(2)}`;
+  return cachedJson(path, transport);
+}
+
 async function lookupBeatmap(input, transport = globalThis.fetch, rate = 1) {
   const id = parseBeatmapId(input);
   if (![0.75, 1, 1.5].includes(rate)) throw new Error('仅支持 0.75×、1.00×、1.50× 倍速。');
   const [catalog, analysis] = await Promise.allSettled([
-    cachedJson(`snapshots/map-search-entry?beatmapId=${id}`, transport),
-    cachedJson(`chart-analysis?beatmapId=${id}`, transport),
+    getMapCatalogEntry(id, transport),
+    getMapChartAnalysis(id, 1, transport),
   ]);
   if (catalog.status === 'rejected') throw catalog.reason;
-  const entry = catalog.value?.entry;
-  if (!entry) throw new Error('Mania Tracker 尚未收录这个难度，请核对谱面 ID。');
+  const entry = catalog.value;
   const detail = analysis.status === 'fulfilled' ? analysis.value : null;
   if (detail && detail.beatmapId !== id) throw new Error('Mania Tracker 返回了其他难度的分析，请重试。');
   const status = analysis.status === 'rejected' ? 'unavailable' : text(detail?.status) ?? 'missing';
@@ -180,7 +199,7 @@ async function lookupBeatmap(input, transport = globalThis.fetch, rate = 1) {
   let variant = null;
   let variantStatus;
   try {
-    variant = await cachedJson(`chart-analysis/rate?beatmapId=${id}&rate=${rate.toFixed(2)}`, transport);
+    variant = await getMapChartAnalysis(id, rate, transport);
     variantStatus = text(variant?.status) ?? 'missing';
   } catch {
     variantStatus = 'unavailable';
@@ -196,4 +215,4 @@ async function lookupBeatmap(input, transport = globalThis.fetch, rate = 1) {
   return normalizeMap(id, entry, detail, variant, rate, variantStatus);
 }
 
-module.exports = { parseBeatmapId, lookupBeatmap };
+module.exports = { parseBeatmapId, getMapCatalogEntry, getMapChartAnalysis, lookupBeatmap };

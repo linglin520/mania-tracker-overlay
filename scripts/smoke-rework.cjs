@@ -1,0 +1,251 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const sampleStars = {
+  stars: 8.5893, starsHt: 7.06, starsDt: 10.09,
+  sunnyStars: 7.69, sunnyHt: 6.14, sunnyDt: 10.09
+};
+const slow = { id: 8200001, set: 7200001, title: 'Late fixture', artist: 'Fixture', version: 'Late' };
+const partial = { id: 8200002, set: 7200002, title: 'Partial fixture', artist: 'Fixture', version: 'Partial' };
+const empty = { id: 8200003, set: 7200003, title: 'Missing stars', artist: 'Fixture', version: 'Unrated' };
+const fileOnly = { id: 8200004, set: 7200004, title: 'File-only fixture', artist: 'Fixture', version: '4K' };
+let releaseCatalog;
+
+function reworkFileFixture(url, maps) {
+  const map = [fileOnly, ...maps].find(item => url.pathname === '/osu/' + item.id);
+  if (!map) return new Response('', { status: 404 });
+  const keys = map.keyCount || 4;
+  const notes = [];
+  const add = (column, time, hold = 0) => {
+    const x = Math.floor(512 * ((column % keys) + 0.5) / keys);
+    notes.push([x, 192, time, hold ? 128 : 1, 0, hold ? `${time + hold}:0:0:0:0:` : '0:0:0:0:'].join(','));
+  };
+  for (let i = 0; i < 80; i++) add(i, 1000 + 120 * i);
+  for (let i = 0; i < 80; i++) {
+    add(i, 12_000 + 150 * i);
+    add(i + 2, 12_000 + 150 * i);
+  }
+  for (let i = 0; i < 80; i++) add(i, 25_000 + 120 * i, i % 2 ? 0 : 300);
+  const chart = [
+    'osu file format v14', '[General]', 'Mode: 3',
+    '[Metadata]', 'Title:' + map.title, 'Artist:' + map.artist, 'Version:' + map.version,
+    'Creator:Fixture Mapper', 'BeatmapID:' + map.id, 'BeatmapSetID:' + map.set,
+    '[Difficulty]', 'CircleSize:' + keys, 'OverallDifficulty:7',
+    '[TimingPoints]', '0,500,4,1,0,70,1,0', '[HitObjects]', ...notes
+  ];
+  return new Response(chart.join('\n'), { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+}
+
+function reworkFixture(url) {
+  if (url.pathname !== '/api/snapshots/map-search-entry') return null;
+  const id = Number(url.searchParams.get('beatmapId'));
+  const map = [slow, partial, empty].find(item => item.id === id);
+  if (!map) return null;
+  const entry = {
+    beatmapId: map.id, beatmapsetId: map.set, title: map.title, artist: map.artist, version: map.version,
+    keyCount: 4, ...(map === slow ? sampleStars : map === partial ? { stars: 6.11 } : {})
+  };
+  if (map === slow) {
+    return new Promise(resolve => { releaseCatalog = () => resolve(Response.json({ entry })); });
+  }
+  return Response.json({ entry });
+}
+
+async function exerciseRework({ feed, js, until, visible, click, capture, win, live, example, second }) {
+  const status = value => `document.querySelector('#rework-status').dataset.state === '${value}'`;
+  const content = id => `document.getElementById('${id}').textContent.trim()`;
+  const set = (id, value, event = 'change') => js(`{
+    const control = document.getElementById(${JSON.stringify(id)});
+    control.value = ${JSON.stringify(String(value))};
+    control.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true }));
+  }`);
+  const preset = rate => `#rework-rates button[data-rate="${rate}"]`;
+  const read = id => js(content(id));
+  const numeric = id => `parseFloat(${content(id)})`;
+  const closeTo = (id, number) => `Math.abs(${numeric(id)} - ${number}) <= 0.011`;
+  const compare = (official, rework) => until(
+    status('ready') + ` && ${content('rework-official')} === '${official} ★' && ${content('rework-stars')} === '${rework}'`,
+    'published stars ' + official + ' and ' + rework
+  );
+  const current = (map, state = 'ready') => until(
+    status(state) + ` && ${content('rework-title')}.includes(${JSON.stringify(map.title)}) && ${content('rework-id')} === '#${map.id}'`,
+    'Rework ' + state + ' for map ' + map.id
+  );
+  const patternRows = "Array.from(document.querySelectorAll('#rework-clusters > li'), row => row.innerText.trim())";
+  async function checkPattern() {
+    await until(`${patternRows}.length > 0`, 'pattern groups from the chart');
+    const rows = await js(patternRows);
+    assert.ok(rows.length <= 5, 'Show the five strongest pattern groups');
+    assert.ok(rows.some(row => /[A-Za-z]/.test(row)), 'Show a detected pattern name');
+    assert.ok(rows.some(row => /\(\d+(?:\.\d+)?%\)/.test(row)), 'Show a detected subtype share');
+    assert.doesNotMatch(rows.join(' '), /sunny/i);
+    assert.equal(await js("document.querySelectorAll('#rework-clusters [aria-label=\"相对强度 100.0%\"]').length > 0"), true);
+    return rows;
+  }
+  async function checkLocal(od, message, extra = 'true') {
+    await until(status('partial') + ` && ${numeric('rework-stars')} > 0 && ${closeTo('rework-effective-od', od)} && (${extra})`, message);
+    assert.equal(await read('rework-official'), '—');
+    assert.equal(await read('rework-delta'), '—');
+    assert.match(await read('rework-source'), /按谱面文件计算/);
+    return Number(await read('rework-stars'));
+  }
+
+  // The game currently points at the second map. Pin a different map in the
+  // ordinary lookup tab and confirm Rework retains its own live selection.
+  await click('map-manual');
+  await js("document.querySelector('#map-query').value='5280625'; document.querySelector('#map-lookup').requestSubmit()");
+  await until(visible('map-card') + " && document.querySelector('#map-id').textContent === '#5280625'", 'pinned lookup');
+  await click('tab-rework');
+  await current(second);
+  feed.select(example);
+  await current(example);
+
+  let expected = sampleStars;
+  if (live) {
+    const url = 'https://api.mania-tracker.com/api/snapshots/map-search-entry?beatmapId=' + example.id;
+    const response = await require('electron').net.fetch(url, { signal: AbortSignal.timeout(12_000) });
+    assert.equal(response.status, 200);
+    expected = (await response.json()).entry;
+  }
+  for (const [rate, officialKey, reworkKey] of [[0.75, 'starsHt', 'sunnyHt'], [1.5, 'starsDt', 'sunnyDt'], [1, 'stars', 'sunnyStars']]) {
+    const selector = preset(rate);
+    await js(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    const official = expected[officialKey].toFixed(2), rework = expected[reworkKey].toFixed(2);
+    await compare(official, rework);
+    assert.equal(await js(visible('rework-card')), true);
+    const delta = Number((expected[reworkKey] - expected[officialKey]).toFixed(2));
+    assert.equal(await read('rework-delta'), (delta > 0 ? '+' : '') + delta.toFixed(2) + ' ★');
+    assert.equal(await js(`document.querySelector(${JSON.stringify(selector)}).getAttribute('aria-pressed')`), 'true');
+  }
+  assert.equal(await read('tab-rework'), 'Rework');
+  assert.match(await js("document.querySelector('#rework-panel').innerText"), /Rework 星级/);
+  assert.doesNotMatch(await js("document.querySelector('#rework-panel').innerText"), /sunny/i);
+  assert.equal(await read('rework-keys'), '4K');
+  assert.equal(await read('rework-artist'), example.artist);
+  const creator = live ? 'AelSan' : 'Fixture Mapper';
+  assert.equal(await read('rework-version'), `${example.version} // ${creator}`);
+  assert.match(await read('rework-mode'), /Mix|RC|LN|混合/);
+  assert.match(await read('rework-dan'), /13\+\+/);
+  assert.match(await read('rework-dan'), /gamma/i);
+  assert.equal(await js("document.querySelector('#rework-dan').children.length"), 2);
+  const defaultPatterns = await checkPattern();
+  const defaultLn = parseFloat(await read('rework-ln'));
+  const baseOd = Number(await read('rework-effective-od'));
+  assert.ok(defaultLn > 0 && defaultLn < 100);
+  assert.ok(Number.isFinite(baseOd));
+  if (!live) assert.equal(baseOd, 7);
+  const [width, height] = win.getContentSize();
+  win.setContentSize(330, height);
+  await until('innerWidth === 330', 'compact Rework');
+  assert.equal(await js("document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth + 1"), true);
+  win.setContentSize(width, height);
+  await until(`innerWidth === ${width}`, 'restore Rework width');
+  if (capture) {
+    await until("document.querySelector('#rework-cover').naturalWidth > 1 && !document.querySelector('#rework-cover').hidden", 'Rework cover image');
+    await js('document.activeElement.blur()');
+    const overflow = await js("document.querySelector('main').scrollHeight - document.querySelector('main').clientHeight");
+    if (overflow > 0) {
+      win.setContentSize(width, height + overflow);
+      await until(`innerHeight === ${height + overflow}`, 'fit the complete Rework card for capture');
+    }
+    await capture('rework');
+    if (overflow > 0) {
+      win.setContentSize(width, height);
+      await until(`innerHeight === ${height}`, 'restore overlay height');
+    }
+  }
+
+  await set('rework-rate', 1.25, 'input');
+  const customRate = await checkLocal(baseOd, 'calculate at 1.25×', `${content('rework-mods')}.includes('1.25')`);
+  assert.equal(await js("document.querySelectorAll('#rework-rates [aria-pressed=true]').length"), 0);
+  await set('rework-od-mode', 'HR');
+  const hrStars = await checkLocal(6.462 + 0.715 * baseOd, 'HR changes the effective OD', `${content('rework-mods')}.includes('HR')`);
+  await set('rework-od-mode', 'EZ');
+  const ezStars = await checkLocal(-20.761 + 2.566 * baseOd, 'EZ changes the effective OD', `${content('rework-mods')}.includes('EZ')`);
+  await set('rework-od-mode', 'custom');
+  await set('rework-od', 8.5, 'input');
+  const manualStars = await checkLocal(8.5, 'numeric OD replaces HR and EZ');
+  assert.ok(hrStars > manualStars && manualStars > customRate && customRate > ezStars, 'Tighter OD raises the local estimate');
+  assert.doesNotMatch(await read('rework-mods'), /HR|EZ/);
+
+  await set('rework-conversion', 'HO');
+  const hoStars = await checkLocal(8.5, 'HO removes holds', `${numeric('rework-ln')} === 0 && ${content('rework-mods')}.includes('HO')`);
+  const hoPatterns = await checkPattern();
+  assert.equal(await read('rework-pattern-title'), '原谱键型');
+  await set('rework-conversion', 'IN');
+  const inStars = await checkLocal(8.5, 'IN inverts notes into holds', `${numeric('rework-ln')} > 90 && ${content('rework-mods')}.includes('IN')`);
+  assert.deepEqual(await checkPattern(), hoPatterns, 'Pattern groups describe the original chart at the selected rate');
+  if (!live) assert.deepEqual([customRate, hrStars, ezStars, manualStars, hoStars, inStars], [4.20, 4.61, 3.90, 4.32, 3.82, 5.46]);
+  await click('rework-reset');
+  await compare(expected.stars.toFixed(2), expected.sunnyStars.toFixed(2));
+  assert.equal(parseFloat(await read('rework-ln')), defaultLn);
+  assert.deepEqual(await checkPattern(), defaultPatterns);
+  assert.match(await read('rework-source'), /Mania Tracker/);
+
+  await set('rework-rate', 1.25, 'input');
+  await click('tab-map');
+  assert.equal(await read('map-id'), '#5280625', 'Ordinary tab kept its manual map');
+  await click('tab-rework');
+  await checkLocal(baseOd, 'custom settings survive a tab switch', `${content('rework-mods')}.includes('1.25')`);
+  await js(`document.querySelector(${JSON.stringify(preset(1))}).click()`);
+  await compare(expected.stars.toFixed(2), expected.sunnyStars.toFixed(2));
+
+  feed.select(second);
+  await current(second);
+  assert.equal(await js(`document.querySelector(${JSON.stringify(preset(1))}).getAttribute('aria-pressed')`), 'true');
+  assert.equal(await read('rework-keys'), '6K');
+  await checkPattern();
+  feed.select(null);
+  await until(status('no-map') + ' && !' + visible('rework-card'), 'no online selection clears previous ratings');
+
+  if (!live) {
+    feed.select(slow);
+    for (let i = 0; !releaseCatalog && i < 100; i++) await delay(50);
+    assert.equal(typeof releaseCatalog, 'function', 'The slow lookup started');
+    feed.select(partial);
+    await current(partial, 'partial');
+    releaseCatalog();
+    // Include the network/IPC turn in which the stale response reaches the renderer.
+    await delay(200);
+    assert.equal(await js(status('partial')), true);
+    assert.equal(await read('rework-id'), '#' + partial.id);
+    assert.equal(await read('rework-title'), partial.title);
+    assert.equal(await read('rework-official'), '6.11 ★');
+    assert.equal(await read('rework-stars'), '—');
+    assert.equal(await read('rework-delta'), '—');
+    feed.select(empty);
+    await until(status('empty'), 'a map without either star value');
+    feed.select(fileOnly);
+    await current(fileOnly, 'partial');
+    await checkLocal(7, 'real worker calculates a chart absent from the API');
+    await checkPattern();
+  }
+  feed.select(second);
+  await current(second);
+  await click('tab-map');
+  assert.equal(await js("document.querySelector('#map-id').textContent"), '#5280625', 'Ordinary tab kept its manual map');
+  await click('map-follow');
+  await until(visible('map-card') + ` && document.querySelector('#map-id').textContent === '#${second.id}'`, 'normal follow restored');
+}
+
+async function exerciseAbout({ js, until, click, win }) {
+  await click('about-open');
+  await until("document.querySelector('#about-dialog').open", 'About dialog opens');
+  const copy = await js("document.querySelector('#about-dialog').innerText");
+  assert.match(copy, /MIT/);
+  assert.match(copy, /Rework/);
+  assert.match(copy, /NoneBot/);
+  assert.doesNotMatch(copy, /sunny/i);
+  assert.match(copy, /独立/);
+  assert.match(copy, /第三方|无隶属关系/);
+  assert.match(await js("document.querySelector('#about-project').textContent + (document.querySelector('#about-project').href || '')"), /https:\/\/github\.com\/linglin520\/mania-tracker-overlay/);
+  assert.ok((await js("document.querySelector('#about-version').textContent")).includes(require('../package.json').version));
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await until("!document.querySelector('#about-dialog').open && document.activeElement.id === 'about-open'", 'Esc closes About and restores focus');
+  assert.ok(win.isVisible() && !win.isMinimized(), 'Esc in About leaves the overlay open');
+}
+
+module.exports = { sampleStars, reworkFixture, reworkFileFixture, exerciseRework, exerciseAbout };

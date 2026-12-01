@@ -39,6 +39,24 @@ X11 支持置顶和全局快捷键。在 Wayland 下，置顶和窗口位置由�
 
 谱面卡的星数是 osu! 星级，大号数字是 Mania Tracker 在所选倍速下的难度总评。评级区另列出站点提供的段位和分项，如 LN、耐力和技巧。默认查询原速 1.00×。切换到 0.75× 或 1.50× 会向站点查询该倍速的评级。未上传的本地图没有可查询的线上难度 ID。已上传但尚未收录或分析的图，会显示对应的数据状态。[示例谱面的 Mania Tracker 原页](https://mania-tracker.com/maps?map=5280625)
 
+## Rework 星级
+
+打开顶部的「Rework」，在游戏里切换谱面或同一首歌的难度。这一页始终跟随游戏，即使「当前谱面」页正停在手动查询的图上。结果卡显示 Rework 星级、长条占比（LN%）、键数、Mods 和参考段位。下方的键型条以本图显示的最大分组为基准，子类型旁的百分比表示它在该组中的占比。
+
+例如《magical, very magical world》的具体难度 `5280625`，原速 osu! 为 **8.59★**，Rework 为 **7.69★**。切到 0.75× 后，两项分别是 **7.06★** 和 **6.14★**。同一首歌的其他难度有各自的结果。[这张谱的站方数据](https://api.mania-tracker.com/api/snapshots/map-search-entry?beatmapId=5280625)
+
+| 参数 | 用法 |
+| --- | --- |
+| 倍速 | 快选 HT（0.75×）、NM（1.00×）或 DT（1.50×）。也可以输入 0.25× 到 3.00× 的自定义值，最多三位小数。NC 与 DT 的分析倍速相同，DC 与 HT 相同。 |
+| 判定难度（OD） | 选择谱面原值、HR、EZ，或输入 −15 到 15 的数值。 |
+| 长条转换 | 保留原谱、用 IN 反转，或用 HO 移除长条。星级和 LN% 会随转换重新计算。 |
+
+例如，上面的谱面选择 **1.25×、OD 8.5** 后，Rework 为 **9.32★**。只要游戏仍选中这张谱，切换页签会保留参数。换到另一张谱时，Rework 会回到原速、谱面原 OD 和无转换。osu! 对比星级只在有同条件数据时显示。有同条件的 Mania Tracker 估段时优先显示站点结果。需要本机估段时，使用 Rework 的参考表，并标明来源。键型分组沿用插件对原谱的分析，因此用 HO 看星级时仍能查阅原谱有哪些长条键型。
+
+浮层综合使用 Mania Tracker 的已发布数据和从 osu! 下载的公开 `.osu` 文件。本机星级计算支持 1K 至 10K，内置参考段位表覆盖 4K、6K 和 7K。未上传的本地图缺少线上难度 ID，面板会提示重新选谱。交互和结果卡参考 NoneBot 的 `/rework` 命令。[NoneBot 参数与结果卡](https://github.com/LeoBlackMT/nonebot-plugin-osumania-toolkit/tree/68c35697046ccc7f69bc09d84473d022d1bc27a6) · [本地分析器来源](https://github.com/LeoBlackMT/osumania_map_analyser/tree/67ac6a8ee64a79e854274365e323be8cd9291874)
+
+<img src="docs/rework.png" width="320" alt="Rework 页随游戏选谱，对比原速 osu! 8.59 星和 Rework 7.69 星">
+
 ## 看这张谱的成绩，或找下一首
 
 - **查自己在这张谱排第几。** 先去「玩家统计」输入自己的用户名并查询，再回「当前谱面」打开「成绩」。面板按 Mania Tracker 的站方名次显示前十名，也会显示所选玩家的个人成绩。常规榜使用 lazer 准确率排序。即使排在前十名之外，也能查看站点返回的个人名次。无需登录，也可以查朋友。切换评级预览倍速不会筛选成绩榜。
@@ -76,6 +94,8 @@ X11 支持置顶和全局快捷键。在 Wayland 下，置顶和窗口位置由�
 [Mania Tracker](https://mania-tracker.com/) · [玩家资料示例](https://mania-tracker.com/player/linknm) · [站点源码](https://github.com/aleju03/mania-hub)
 
 这是独立的第三方工具。项目代码使用 [MIT 许可证](LICENSE)。界面内置的 Nunito 字体遵循 [SIL Open Font License](docs/Nunito-OFL.txt)，打包的 Electron 和 Chromium 随附各自的许可文件。
+
+从窗口的「关于」入口可以查看当前版本、项目介绍、数据和估算声明，并打开本项目的 GitHub 仓库。
 
 谱面评级、键型占比和估段的呈现沿用 Mania Tracker 的公开规则。谱面封面由 osu! 提供，权利归原作者。[Mania Tracker 显示规则源码](https://github.com/aleju03/mania-hub/blob/c3d58b07d6cadf73d96c3673e78456b09c3b0424/src/components/maps/SearchCard.tsx#L283) · [上游 MIT 许可](docs/Mania-Tracker-MIT.txt)
 

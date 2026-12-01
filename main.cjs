@@ -4,6 +4,8 @@ const path = require('node:path');
 const stats = require('./stats.cjs');
 const { lookupBeatmap } = require('./map-stats.cjs');
 const { getMapScores, drawSimilarMaps } = require('./board-draw.cjs');
+const { lookupRework } = require('./rework.cjs');
+const { version } = require('./package.json');
 const { startSelection } = require('./selection.cjs');
 const { launchLazer } = require('./lazer-launch.cjs');
 
@@ -81,7 +83,7 @@ function createPanel() {
     alwaysOnTop: !isWayland,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
-      additionalArguments: isWayland ? ['--mania-wayland'] : [],
+      additionalArguments: ['--mania-overlay-version=' + version, ...(isWayland ? ['--mania-wayland'] : [])],
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
@@ -129,6 +131,8 @@ function bindPanel() {
   ipcMain.handle('get-selected-player', () => selectedPlayer);
   ipcMain.handle('get-selection', () => selection);
   ipcMain.handle('beatmap', (_event, input, rate) => lookupBeatmap(input, net.fetch, rate));
+  ipcMain.handle('rework', (_event, input, rate, options) => lookupRework(input, rate, net.fetch, options));
+  ipcMain.handle('open-project', () => shell.openExternal('https://github.com/linglin520/mania-tracker-overlay'));
   ipcMain.handle('map-scores', (_event, input, userId) => getMapScores(input, userId, net.fetch));
   ipcMain.handle('recommend-maps', (_event, input) => drawSimilarMaps(input, net.fetch));
   ipcMain.handle('launch-lazer', () => launchLazer(panel));
