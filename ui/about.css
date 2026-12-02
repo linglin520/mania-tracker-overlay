@@ -80,3 +80,5 @@
   user-select: text;
 }
 #about-project:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.about-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; font-weight: 750; cursor: pointer; }
+.about-toggle input { margin: 0; accent-color: var(--bright); }

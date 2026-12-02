@@ -265,6 +265,10 @@ if (!app.requestSingleInstanceLock()) {
         ] }
       ]));
       app.on('activate', showPanel);
+      app.on('did-become-active', resumeSelection);
+      app.on('did-resign-active', () => {
+        setImmediate(() => { if (app.isHidden()) suspendSelection(); });
+      });
     }
     if (!globalShortcut.register(shortcut, togglePanel)) {
       dialog.showMessageBox(panel, {

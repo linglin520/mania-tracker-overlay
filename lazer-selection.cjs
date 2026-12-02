@@ -29,9 +29,10 @@ function readLazerSelection(message) {
 function startLazerSelection(onChange, {
   openSocket = url => new WebSocket(url),
   retryMs = 2000,
-  timeoutMs = 5000
+  timeoutMs = 5000,
+  initialActivityMs = 150
 } = {}) {
-  let socket, timer, lastState;
+  let socket, timer, firstMapTimer, lastState;
   let stopped = false;
 
   function notify(selection) {
@@ -52,12 +53,21 @@ function startLazerSelection(onChange, {
       return;
     }
     socket = current;
+    firstMapTimer = null;
     let map;
     let playing = false;
+    let haveActivity = false;
+
+    function publishMap() {
+      clearTimeout(firstMapTimer);
+      firstMapTimer = null;
+      if (map && socket === current && !stopped) notify(playing ? { ...map, playing: true } : map);
+    }
 
     function reconnect() {
       if (stopped || socket !== current) return;
       socket = null;
+      clearTimeout(firstMapTimer);
       clearTimeout(timer);
       current.close();
       notify(state('waiting'));
@@ -83,12 +93,18 @@ function startLazerSelection(onChange, {
       }
       if (message?.type === 'UserActivityWebSocketMessage' && typeof message.status === 'string') {
         playing = gameplay.has(message.status);
+        haveActivity = true;
       } else {
         const selection = readLazerSelection(message);
         if (!selection) return;
         map = selection;
       }
-      if (map) notify(playing ? { ...map, playing: true } : map);
+      if (haveActivity) publishMap();
+      else if (map && !firstMapTimer) {
+        // On reconnect the game can send its map before its current activity.
+        // Coalesce the two frames, with a fallback for older game versions.
+        firstMapTimer = setTimeout(() => { haveActivity = true; publishMap(); }, initialActivityMs);
+      }
     });
     current.addEventListener('error', reconnect);
     current.addEventListener('close', reconnect);
@@ -97,6 +113,7 @@ function startLazerSelection(onChange, {
   connect();
   return () => {
     stopped = true;
+    clearTimeout(firstMapTimer);
     clearTimeout(timer);
     if (socket) socket.close();
     socket = null;

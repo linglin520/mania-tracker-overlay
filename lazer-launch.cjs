@@ -93,7 +93,7 @@ async function isRunning(platform) {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
-    '$games = @(Get-CimInstance Win32_Process -Filter "Name = \'osu!.exe\'" | ForEach-Object { if ($_.ExecutablePath) { $_.ExecutablePath } else { \'?\' } })',
+    "$games = @([Diagnostics.Process]::GetProcessesByName('osu!') | ForEach-Object { try { $file = $_.MainModule.FileName; if ($file) { $file } else { '?' } } catch { '?' } finally { $_.Dispose() } })",
     'ConvertTo-Json -InputObject $games -Compress'
   ].join('\n');
   const { stdout } = await exec(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 15000 });

@@ -53,6 +53,7 @@ test('lazer watcher drops stale events and reconnects after a startup timeout or
   t.mock.timers.tick(10);
   const live = sockets[1];
   live.dispatchEvent(new Event('open'));
+  send(live, { type: 'UserActivityWebSocketMessage', status: 'ChoosingBeatmap' });
   send(live, frame(557820));
   send(live, frame(557820));
   send(live, { type: 'UserActivityWebSocketMessage' });
@@ -74,4 +75,23 @@ test('lazer watcher drops stale events and reconnects after a startup timeout or
   stop();
   t.mock.timers.tick(50);
   assert.equal(sockets.length, 3);
+});
+
+test('a reconnect during play emits one accurate initial snapshot in either protocol order', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const order of ['map-first', 'activity-first', 'legacy']) {
+    const socket = new EventTarget();
+    socket.close = () => {};
+    const changes = [];
+    const stop = startLazerSelection(value => changes.push(value), { openSocket: () => socket, initialActivityMs: 20 });
+    const send = data => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) }));
+    const activity = { type: 'UserActivityWebSocketMessage', status: 'InSoloGame' };
+    socket.dispatchEvent(new Event('open'));
+    if (order === 'activity-first') send(activity);
+    send(frame(123));
+    if (order === 'map-first') send(activity);
+    t.mock.timers.tick(20);
+    assert.deepEqual(changes.map(v => [v.beatmapId, Boolean(v.playing)]), [[null, false], [123, order !== 'legacy']]);
+    stop();
+  }
 });

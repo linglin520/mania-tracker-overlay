@@ -17,6 +17,7 @@ const views = ['map', 'rework', 'player'];
 const reworkPanel = createReworkPanel(trackerBridge);
 let selection = { status: 'waiting', beatmapId: null };
 let trackingPaused = false;
+let lastGamePlaying;
 let reworkActive = false;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const guideKey = 'maniaTracker.guideCompleted.v1';
@@ -697,6 +698,12 @@ function receiveSelection(next) {
   trackingPaused = next.status === 'paused';
   if (!trackingPaused) selection = next;
   syncActivity(!trackingPaused);
+  // Keep the previous game state across a manual reopen or a source handshake.
+  // The shortcut can then bring the panel back even during the same song.
+  if (trackingPaused || (next.status === 'waiting' && !next.playing)) return;
+  const started = lastGamePlaying === false && next.playing === true;
+  lastGamePlaying = next.playing === true;
+  if (started && byId('about-auto-hide')?.checked) trackerBridge.hide();
 }
 document.addEventListener('visibilitychange', () => syncActivity());
 trackerBridge.onSelection(next => {

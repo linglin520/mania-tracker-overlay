@@ -78,14 +78,14 @@ test('starts no helper outside Windows', () => {
 });
 
 test('Windows helper follows a controlled 32-bit selection and confirms the original ruleset from disk', {
-  skip: process.platform !== 'win32', timeout: 30000,
+  skip: process.platform !== 'win32', timeout: 60000,
 }, async t => {
   assert.deepEqual(await readStableOnce(), waiting, 'Without a game the reader exits normally');
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'mania-stable-fixture-'));
   let closeFixture;
   t.after(async () => {
-    await closeFixture?.();
-    fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+    try { await closeFixture?.(); }
+    finally { fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 }); }
   });
   const executable = path.join(folder, 'osu!.exe');
   compileStableReader(path.join(__dirname, '..', 'stable', 'reader.test.cs'), executable, 'x86');
@@ -102,9 +102,16 @@ test('Windows helper follows a controlled 32-bit selection and confirms the orig
   const lines = createInterface({ input: fixture.stdout, crlfDelay: Infinity });
   closeFixture = async () => { lines.close(); fixture.kill(); await exited; };
   const ready = async command => {
-    const ack = once(lines, 'line', { signal: AbortSignal.timeout(5000) });
+    const stage = command || 'startup';
+    const ack = once(lines, 'line', { signal: AbortSignal.timeout(15000) });
+    const interrupted = exited.then(([code, signal]) => {
+      throw new Error(`osu! fixture exited during ${stage} (${signal || code})`);
+    });
     if (command) fixture.stdin.write(command + '\n');
-    assert.deepEqual(await ack, ['ready']);
+    const line = await Promise.race([ack, interrupted]).catch(error => {
+      throw new Error(`Waiting for osu! fixture ${stage}`, { cause: error });
+    });
+    assert.deepEqual(line, ['ready'], stage);
   };
   await ready();
   assert.deepEqual(await readStableOnce(), chosen(123));

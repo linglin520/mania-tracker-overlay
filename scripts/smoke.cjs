@@ -145,9 +145,34 @@ async function run() {
     win.webContents.reload();
     await loaded;
     await until(visible('help') + ' && !' + visible('guide') + " && typeof window.tracker === 'object'", 'guide dismissed after reload');
-    await exerciseMaps({ feed, js, until, visible, click, capture, win, live });
+    async function hideAndRestore(hide, whileHidden) {
+      await hide();
+      await waitFor(() => !feed.listening, 'the hidden panel disconnects from the game');
+      if (process.platform === 'darwin') await waitFor(() => app.isHidden(), 'macOS hides the overlay');
+      if (process.platform === 'win32') await waitFor(() => win.isMinimized(), 'Windows minimizes the overlay');
+      whileHidden();
+      app.emit('second-instance');
+      await waitFor(() => feed.listening, 'the restored panel reconnects to the game');
+    }
+    await exerciseMaps({ feed, js, until, visible, click, capture, win, live, hideAndRestore });
     await exerciseRework({ feed, js, until, visible, click, capture, win, live, example, second });
     await exerciseAbout({ js, until, click, win, updates, waitFor });
+    if (!live) {
+      await click('about-open');
+      assert.equal(await js("document.querySelector('#about-auto-hide').checked"), false);
+      await click('about-auto-hide');
+      await click('about-close');
+      await hideAndRestore(() => feed.play(true), () => {});
+      await until(visible('playback-note'), 'manual reopen while still playing');
+      assert.ok(feed.listening, 'an explicit reopen stays open until the next song starts');
+      feed.play(false);
+      await until('!' + visible('playback-note'), 'return to song select');
+      await hideAndRestore(() => feed.play(true), () => feed.play(false));
+      await until('!' + visible('playback-note'), 'catch up after a hidden play');
+      await click('about-open');
+      await click('about-auto-hide');
+      await click('about-close');
+    }
     await click('help');
     await click('guide-example');
 

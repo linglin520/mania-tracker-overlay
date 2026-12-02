@@ -22,6 +22,9 @@
         </div>
         <p id="about-update-status" role="status"></p>
       </div>
+      <h3>游玩设置</h3>
+      <label class="about-toggle"><input id="about-auto-hide" type="checkbox" aria-describedby="about-hide-hint">开打时自动收起浮窗</label>
+      <p id="about-hide-hint">收起后停止跟图。用快捷键可以随时呼回。</p>
       <h3>声明</h3>
       <p>这是独立的社区工具，与 osu! 和 Mania Tracker 均无隶属关系。成绩和玩家统计来自 Mania Tracker 的公开数据。Rework 展示所选条件下的难度，段位估算仅供选谱参考。</p>
       <h3>开源与归属</h3>
@@ -35,6 +38,13 @@
   const versionLabel = dialog.querySelector('#about-version');
   versionLabel.textContent = version ? '版本 ' + version : '';
   versionLabel.hidden = !version;
+
+  const autoHide = dialog.querySelector('#about-auto-hide');
+  const autoHideKey = 'maniaTracker.hideDuringPlay';
+  try { autoHide.checked = localStorage.getItem(autoHideKey) === '1'; } catch { /* Use the default for this session. */ }
+  autoHide.addEventListener('change', () => {
+    try { localStorage.setItem(autoHideKey, autoHide.checked ? '1' : '0'); } catch { /* Keep the current session preference. */ }
+  });
 
   const checkUpdate = dialog.querySelector('#about-check-update');
   const downloadUpdate = dialog.querySelector('#about-download-update');

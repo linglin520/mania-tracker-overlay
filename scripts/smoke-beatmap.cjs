@@ -32,8 +32,8 @@ function startFeed() {
     queueMicrotask(() => {
       if (socket !== current) return;
       socket.dispatchEvent(new Event('open'));
-      updateActivity();
       updateMap();
+      updateActivity();
     });
     return current;
   }
@@ -79,7 +79,7 @@ function mapResponse(url) {
   return null;
 }
 
-async function exerciseMaps({ feed, js, until, visible, click, capture, win, live }) {
+async function exerciseMaps({ feed, js, until, visible, click, capture, win, live, hideAndRestore }) {
   const shown = map => until(visible('map-card') +
     ` && document.querySelector('#map-title').textContent.includes(${JSON.stringify(map.title)})`, 'map ' + map.id);
   assert.equal(await js(visible('map-panel')), true, 'Current map is the initial view');
@@ -128,10 +128,7 @@ async function exerciseMaps({ feed, js, until, visible, click, capture, win, liv
     await until("document.querySelector('#map-draw-status').dataset.state === 'empty'", 'no matches in this fixture pool');
     assert.equal(await js("document.querySelectorAll('#map-draw-rows button[data-map-id]').length"), 0);
   }
-  win.hide();
-  assert.equal(feed.listening, false, 'hidden panel closes the selection connection');
-  feed.select(example);
-  win.show();
+  await hideAndRestore(() => click('hide'), () => feed.select(example));
   await shown(example);
   feed.select(second);
   await shown(second);
