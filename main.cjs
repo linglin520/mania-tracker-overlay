@@ -191,7 +191,8 @@ function bindUpdates() {
       if (panel && !panel.isDestroyed() && !panel.webContents.isDestroyed()) panel.webContents.send('update-state', state);
     }
   });
-  const panelUrl = pathToFileURL(path.join(__dirname, 'ui', 'index.html')).href;
+  const panelFile = path.join(__dirname, 'ui', 'index.html');
+  const panelUrls = new Set([panelFile, fs.realpathSync.native(panelFile)].map(file => pathToFileURL(file).href));
   for (const [channel, handler] of Object.entries({
     'get-update-state': updates.getState, 'check-for-updates': updates.check, 'download-update': updates.download,
     'cancel-update': updates.cancel, 'install-update': updates.install,
@@ -199,7 +200,7 @@ function bindUpdates() {
   })) {
     ipcMain.handle(channel, ({ sender, senderFrame }, autoInstall) => {
       if (!panel || panel.isDestroyed() || sender !== panel.webContents || !senderFrame ||
-          senderFrame !== sender.mainFrame || senderFrame.url !== panelUrl) throw new Error('更新操作仅可从浮窗内执行。');
+          senderFrame !== sender.mainFrame || !panelUrls.has(senderFrame.url)) throw new Error('更新操作仅可从浮窗内执行。');
       return channel === 'download-update' ? handler(autoInstall === true) : handler();
     });
   }

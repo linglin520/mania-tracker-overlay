@@ -8,9 +8,9 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
-const { beginInstall, cleanupInstall, prepareInstall } = require('../update-install/index.cjs');
-const { inventory } = require('../update-install/files.cjs');
-const { listZip, product } = require('../update-install/archive.cjs');
+const { beginInstall, cleanupInstall, confirmInstalledUpdate, prepareInstall } = require('../update-install/index.cjs');
+const { inventory, samePath } = require('../update-install/files.cjs');
+const { listZip, powershellPath, product } = require('../update-install/archive.cjs');
 
 function temp(t) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'overlay-install-test-'));
@@ -18,17 +18,24 @@ function temp(t) {
   return folder;
 }
 
-function portable(target, version) {
+function portable(target, version, platform = 'linux') {
   const app = path.join(target, 'resources/app');
   fs.mkdirSync(app, { recursive: true });
   fs.writeFileSync(path.join(app, 'main.cjs'), '// test application\n');
   fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({
     name: 'mania-tracker-overlay', productName: 'Mania Tracker Overlay', version, main: 'main.cjs',
   }));
-  const executable = path.join(target, 'ManiaTrackerOverlay');
-  const header = Buffer.alloc(64);
-  Buffer.from('7f454c460201', 'hex').copy(header);
-  header.writeUInt16LE(62, 18);
+  const executable = path.join(target, platform === 'win32' ? 'ManiaTrackerOverlay.exe' : 'ManiaTrackerOverlay');
+  const header = Buffer.alloc(platform === 'win32' ? 70 : 64);
+  if (platform === 'win32') {
+    header.writeUInt16LE(0x5a4d, 0);
+    header.writeUInt32LE(64, 60);
+    header.writeUInt32LE(0x4550, 64);
+    header.writeUInt16LE(0x8664, 68);
+  } else {
+    Buffer.from('7f454c460201', 'hex').copy(header);
+    header.writeUInt16LE(62, 18);
+  }
   fs.writeFileSync(executable, header, { mode: 0o755 });
   return executable;
 }
@@ -42,6 +49,77 @@ function makeTar(base) {
 }
 
 const linux = { skip: process.platform !== 'linux' };
+const windows = { skip: process.platform !== 'win32' };
+
+test('Windows comparisons normalize Win32 and device-prefixed drive and UNC paths', () => {
+  assert.ok(samePath(String.raw`\\?\C:\Users\RunnerAdmin\Example`, String.raw`c:\users\runneradmin\Example`, 'win32'));
+  assert.ok(samePath(String.raw`\\?\UNC\server\share\Example`, String.raw`\\SERVER\share\Example`, 'win32'));
+  assert.ok(!samePath(String.raw`C:\Users\RUNNER~1\Example`, String.raw`C:\Users\RunnerAdmin\Example`, 'win32'));
+});
+
+function powershell(command, vars) {
+  return execFileSync(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'; " + command], {
+    encoding: 'utf8', env: { ...process.env, ...vars }, windowsHide: true,
+  }).trim();
+}
+
+test('Windows expands a real 8.3 parent for staging, profile protection, and new-process startup confirmation', windows, async t => {
+  const base = fs.realpathSync.native(temp(t));
+  const parent = path.join(base, 'directory with short alias');
+  const target = path.join(parent, product);
+  const executable = portable(target, '1.0.0', 'win32');
+  const alias = powershell('[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); ' +
+    '$files = New-Object -ComObject Scripting.FileSystemObject; $files.GetFolder($env:MANIA_TEST_PARENT).ShortPath', {
+    MANIA_TEST_PARENT: parent,
+  });
+  if (!alias || samePath(alias, parent, 'win32')) return t.skip('The Windows test volume has no 8.3 name for this path');
+  const execPath = path.join(alias, product, path.basename(executable));
+  assert.equal(fs.realpathSync.native(execPath), fs.realpathSync.native(executable));
+
+  const incoming = path.join(base, 'incoming');
+  portable(path.join(incoming, product), '2.0.0', 'win32');
+  const archive = path.join(base, 'official.zip');
+  powershell('Add-Type -AssemblyName System.IO.Compression.FileSystem; ' +
+    '[IO.Compression.ZipFile]::CreateFromDirectory($env:MANIA_TEST_SOURCE, $env:MANIA_TEST_ZIP)', {
+    MANIA_TEST_SOURCE: incoming, MANIA_TEST_ZIP: archive,
+  });
+  const options = { archive, version: '2.0.0', execPath };
+  await assert.rejects(prepareInstall({ ...options, userData: path.join(path.dirname(execPath), 'new profile') }), /用户数据位于安装目录/);
+  const staged = await prepareInstall(options);
+  t.after(() => cleanupInstall(staged));
+  assert.ok(samePath(path.dirname(staged.stage), fs.realpathSync.native(parent), 'win32'));
+
+  const ack = path.join(staged.stage, 'health');
+  const token = 'a'.repeat(64);
+  fs.writeFileSync(path.join(staged.stage, 'plan.json'), JSON.stringify({ stage: staged.stage, executable, token }));
+  const previousExec = process.execPath;
+  const previousAck = process.env.MANIA_OVERLAY_UPDATE_ACK;
+  const previousToken = process.env.MANIA_OVERLAY_UPDATE_TOKEN;
+  try {
+    process.execPath = execPath;
+    process.env.MANIA_OVERLAY_UPDATE_ACK = ack;
+    process.env.MANIA_OVERLAY_UPDATE_TOKEN = token;
+    assert.equal(confirmInstalledUpdate(), true);
+    assert.equal(fs.readFileSync(ack, 'utf8'), token);
+  } finally {
+    process.execPath = previousExec;
+    if (previousAck === undefined) delete process.env.MANIA_OVERLAY_UPDATE_ACK;
+    else process.env.MANIA_OVERLAY_UPDATE_ACK = previousAck;
+    if (previousToken === undefined) delete process.env.MANIA_OVERLAY_UPDATE_TOKEN;
+    else process.env.MANIA_OVERLAY_UPDATE_TOKEN = previousToken;
+  }
+});
+
+test('Windows rejects a junction as the final portable directory before resolving aliases', windows, async t => {
+  const base = temp(t);
+  const original = path.join(base, 'real', product);
+  const executable = portable(original, '1.0.0', 'win32');
+  const junction = path.join(base, product);
+  fs.symlinkSync(original, junction, 'junction');
+  await assert.rejects(prepareInstall({ archive: path.join(base, 'unused.zip'), version: '2.0.0',
+    execPath: path.join(junction, path.basename(executable)) }), /独立替换/);
+  assert.ok(fs.existsSync(executable));
+});
 
 test('a validated portable install rejects profiles, extras, other locations and mismatched versions', linux, async t => {
   const base = temp(t);

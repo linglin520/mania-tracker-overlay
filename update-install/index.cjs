@@ -7,7 +7,7 @@ const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 const { extractArchive, powershellPath, product } = require('./archive.cjs');
-const { confirmInstalledUpdate, inventory, processExists, releaseLock, samePath } = require('./files.cjs');
+const { canonicalPath, confirmInstalledUpdate, inventory, processExists, releaseLock, samePath, windowsPath } = require('./files.cjs');
 
 const run = promisify(execFile);
 const packageName = 'mania-tracker-overlay';
@@ -76,13 +76,23 @@ async function verifyBundle(bundle, expectedVersion) {
 }
 
 async function findTarget(execPath, platform) {
-  const executable = path.resolve(execPath);
+  let executable = path.resolve(execPath);
   const entry = platform === 'darwin' ? 'Contents/MacOS/Electron' : platform === 'win32' ? 'ManiaTrackerOverlay.exe' : 'ManiaTrackerOverlay';
-  const target = platform === 'darwin' ? path.resolve(executable, '../../..') : path.dirname(executable);
+  let target = platform === 'darwin' ? path.resolve(executable, '../../..') : path.dirname(executable);
+  const invalidTarget = () => manual('应用没有位于可独立替换的安装位置。Windows 或 Linux 请解压到 Mania-Tracker-Overlay 文件夹。');
+  if (!(await fs.lstat(target)).isDirectory()) throw invalidTarget();
+  if (platform === 'win32') {
+    // Windows may launch from an 8.3 path. Resolve long names only after checking
+    // the original directory and file themselves, so links cannot become targets.
+    if (!(await fs.lstat(executable)).isFile()) throw invalidTarget();
+    for (let directory = path.dirname(target); directory !== path.dirname(directory); directory = path.dirname(directory)) {
+      if (!(await fs.lstat(directory)).isDirectory()) throw invalidTarget();
+    }
+    [target, executable] = await Promise.all([canonicalPath(target, platform), canonicalPath(executable, platform)]);
+  } else if (!samePath(await canonicalPath(target, platform), target, platform)) throw invalidTarget();
   if (!samePath(path.join(target, entry), executable, platform) ||
-      (platform === 'darwin' ? path.extname(target) !== '.app' : !samePath(path.basename(target), product, platform)) ||
-      !(await fs.lstat(target)).isDirectory() || !samePath(await fs.realpath(target), target, platform)) {
-    throw manual('应用没有位于可独立替换的安装位置。Windows 或 Linux 请解压到 Mania-Tracker-Overlay 文件夹。');
+      (platform === 'darwin' ? path.extname(target) !== '.app' : !samePath(path.basename(target), product, platform))) {
+    throw invalidTarget();
   }
   await validateExecutable(executable, platform);
   return { target, executable, entry };
@@ -92,10 +102,11 @@ async function verifyProfile(target, args, userData, platform) {
   const profiles = args.flatMap((arg, index) => arg === '--user-data-dir' ? [args[index + 1]] :
     arg.startsWith('--user-data-dir=') ? [arg.slice('--user-data-dir='.length)] : []);
   if (userData !== undefined) profiles.push(userData);
+  const key = location => platform === 'win32' ? windowsPath(location).toLowerCase() :
+    platform === 'darwin' ? location.toLowerCase() : location;
+  const targetKey = key(target);
   const inside = location => {
-    const targetKey = platform === 'win32' || platform === 'darwin' ? target.toLowerCase() : target;
-    const locationKey = platform === 'win32' || platform === 'darwin' ? location.toLowerCase() : location;
-    const relative = path.relative(targetKey, locationKey);
+    const relative = path.relative(targetKey, key(location));
     return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep));
   };
   for (const profile of profiles) {
@@ -103,13 +114,15 @@ async function verifyProfile(target, args, userData, platform) {
     let existing = path.resolve(profile);
     if (inside(existing)) throw manual('用户数据位于安装目录内。');
     while (true) {
+      const parent = path.dirname(existing);
       try {
-        if (inside(await fs.realpath(existing))) throw manual('用户数据位于安装目录内。');
-        break;
+        if (inside(await canonicalPath(existing, platform))) throw manual('用户数据位于安装目录内。');
+        if (platform !== 'win32') break;
       } catch (error) {
-        if (error.code !== 'ENOENT' || path.dirname(existing) === existing) throw error;
-        existing = path.dirname(existing);
+        if (error.code !== 'ENOENT' || parent === existing) throw error;
       }
+      if (parent === existing) break;
+      existing = parent;
     }
   }
 }
@@ -130,7 +143,7 @@ async function ownedPaths(target, platform, incoming) {
 
 async function recoverOrphan(lock, target) {
   const lockInfo = await fs.lstat(lock);
-  if (!lockInfo.isDirectory() || !samePath(await fs.realpath(lock), lock)) return false;
+  if (!lockInfo.isDirectory() || !samePath(await canonicalPath(lock), lock)) return false;
   const guard = path.join(lock, 'recovering');
   const stale = info => Date.now() - info.mtimeMs > 120_000;
   try {
@@ -158,7 +171,7 @@ async function recoverOrphan(lock, target) {
         throw error;
       });
       if (stageInfo) {
-        if (!stageInfo.isDirectory() || !samePath(await fs.realpath(stage), stage)) return false;
+        if (!stageInfo.isDirectory() || !samePath(await canonicalPath(stage), stage)) return false;
         const helper = await fs.readFile(path.join(stage, 'helper.pid'), 'utf8').catch(error => {
           if (error.code === 'ENOENT') return '';
           throw error;
@@ -224,7 +237,7 @@ async function prepareInstall({ archive, version, execPath = process.execPath, p
     await fs.mkdir(extracted, { mode: 0o700 });
     await extractArchive(path.resolve(archive), extracted, platform);
     const candidate = path.join(extracted, product, ...(platform === 'darwin' ? [appName + '.app'] : []));
-    if (!(await fs.lstat(candidate)).isDirectory() || !samePath(await fs.realpath(candidate), candidate, platform)) {
+    if (!(await fs.lstat(candidate)).isDirectory() || !samePath(await canonicalPath(candidate, platform), candidate, platform)) {
       throw manual('发行包没有有效的应用目录。');
     }
     await validateMetadata(candidate, platform, version);

@@ -131,11 +131,12 @@ async function verifyNewPanel(profile) {
     if (!panel) return null;
     const result = await pageScript(panel, `(async () => window.tracker && ({
       version: window.tracker.version,
+      updater: (await window.tracker.getUpdateState()).status,
       lastPlayer: await window.tracker.getLast(),
       selectedPlayer: await window.tracker.getSelectedPlayer(),
     }))()`);
     if (!result) return null;
-    assert.deepEqual(result, { version: manifest.version, ...savedState });
+    assert.deepEqual(result, { version: manifest.version, updater: 'idle', ...savedState });
     return panel;
   }, 'the updated app to open its panel with the previous profile');
 }

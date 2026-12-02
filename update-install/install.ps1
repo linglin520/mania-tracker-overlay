@@ -21,6 +21,36 @@ function Has-Token([string] $name) {
   return [IO.File]::Exists($file) -and [IO.File]::ReadAllText($file) -ceq $plan.token
 }
 
+function Add-InstallPathResolver {
+  Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+public static class ManiaInstallPath {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+
+    public static string Resolve(string file) {
+        using (FileStream stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+            StringBuilder path = new StringBuilder(512);
+            uint length = GetFinalPathNameByHandle(stream.SafeFileHandle, path, (uint)path.Capacity, 0);
+            if (length == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (length >= path.Capacity) {
+                path = new StringBuilder(checked((int)length + 1));
+                length = GetFinalPathNameByHandle(stream.SafeFileHandle, path, (uint)path.Capacity, 0);
+                if (length == 0 || length >= path.Capacity) throw new IOException("Could not resolve the executable path.");
+            }
+            return path.ToString();
+        }
+    }
+}
+'@
+}
+
 function Read-Tree([IO.DirectoryInfo] $directory, [string] $prefix, [hashtable] $entries) {
   if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unsafe installation directory.' }
   foreach ($item in $directory.GetFileSystemInfos()) {
@@ -87,8 +117,14 @@ try {
   Set-Location -LiteralPath ([IO.Path]::GetDirectoryName($plan.target))
   $old = [System.Diagnostics.Process]::GetProcessById($plan.oldPid)
   [void] $old.Handle
-  if ($old.HasExited -or $old.MainModule.FileName -ine $plan.executable) { throw 'The original process already exited.' }
+  if ($old.HasExited) { throw 'The original process already exited.' }
   Verify-Target $plan.target
+  Add-InstallPathResolver
+  $runningPath = [ManiaInstallPath]::Resolve($old.MainModule.FileName)
+  $plannedPath = [ManiaInstallPath]::Resolve($plan.executable)
+  if (![string]::Equals($runningPath, $plannedPath, [StringComparison]::Ordinal)) {
+    throw 'The original process does not match the installation executable.'
+  }
   [IO.File]::WriteAllText((Path-InStage 'helper.pid'), [string] $PID, $utf8)
   [IO.File]::WriteAllText((Path-InStage 'ready'), $plan.token, $utf8)
   $deadline = [DateTime]::UtcNow.AddSeconds(15)

@@ -2,11 +2,26 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { promisify } = require('node:util');
+
+const realpathNative = promisify(fs.realpath.native);
+
+function windowsPath(file) {
+  const normalized = path.win32.normalize(file);
+  if (/^\\\\\?\\UNC\\/i.test(normalized)) return '\\\\' + normalized.slice(8);
+  if (/^\\\\\?\\[a-z]:\\/i.test(normalized)) return normalized.slice(4);
+  return normalized;
+}
+
+async function canonicalPath(file, platform = process.platform) {
+  return platform === 'win32' ? windowsPath(await realpathNative(file)) : fs.promises.realpath(file);
+}
 
 function samePath(a, b, platform = process.platform) {
+  if (platform === 'win32') return windowsPath(a).toLowerCase() === windowsPath(b).toLowerCase();
   a = path.normalize(a);
   b = path.normalize(b);
-  if (platform === 'win32' || platform === 'darwin') return a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
+  if (platform === 'darwin') return a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
   return a === b;
 }
 
@@ -51,15 +66,20 @@ function confirmInstalledUpdate() {
   const stage = path.dirname(ack);
   if (path.basename(ack) !== 'health' || !/^\.mania-overlay-update-[a-z0-9]{6}$/i.test(path.basename(stage))) return false;
   try {
-    if (!fs.lstatSync(stage).isDirectory() || !samePath(fs.realpathSync(stage), stage)) return false;
+    const realpath = process.platform === 'win32' ? fs.realpathSync.native : fs.realpathSync;
+    if (!fs.lstatSync(stage).isDirectory() || !samePath(realpath(stage), stage)) return false;
     const planFile = path.join(stage, 'plan.json');
     const info = fs.lstatSync(planFile);
     if (!info.isFile() || info.size > 1024 * 1024) return false;
     const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
-    if (plan.token !== token || !samePath(plan.stage, stage) || !samePath(plan.executable, process.execPath)) return false;
+    const executableMatches = process.platform === 'win32'
+      ? fs.lstatSync(plan.executable).isFile() && fs.lstatSync(process.execPath).isFile() &&
+        samePath(realpath(plan.executable), realpath(process.execPath))
+      : samePath(plan.executable, process.execPath);
+    if (plan.token !== token || !samePath(plan.stage, stage) || !executableMatches) return false;
     fs.writeFileSync(ack, token, { flag: 'wx', mode: 0o600 });
     return true;
   } catch { return false; }
 }
 
-module.exports = { confirmInstalledUpdate, inventory, processExists, releaseLock, samePath };
+module.exports = { canonicalPath, confirmInstalledUpdate, inventory, processExists, releaseLock, samePath, windowsPath };

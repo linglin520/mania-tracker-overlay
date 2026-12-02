@@ -105,3 +105,16 @@ test('a source checkout and a release without a verified asset offer only manual
     assert.deepEqual(calls, []);
   }
 });
+
+test('a failed helper handoff that cleared staging must download again', async t => {
+  const { manager, calls } = await setup(t, {
+    async install() { throw Object.assign(Error('更新程序未能启动。'), { requiresDownload: true }); },
+  });
+  await manager.check();
+  const failed = await manager.download(true);
+  assert.equal(failed.retry, 'download');
+  assert.equal(manager.hasLocalWork(), false);
+  assert.equal((await manager.install()).retry, 'download');
+  assert.equal((await manager.download(false)).status, 'ready');
+  assert.deepEqual(calls, ['download', 'prepare', 'download', 'prepare']);
+});
