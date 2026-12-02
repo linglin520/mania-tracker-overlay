@@ -68,9 +68,10 @@ async function runOldApp(resources, restoredFile, expectedProfile) {
 function extract(archive, destination) {
   const options = { stdio: 'inherit' };
   if (platform === 'win32') {
-    // Expand-Archive handles the backslashes in the Windows packager's ZIP entries.
+    // Use the two-argument API available in Windows PowerShell 5.1 and .NET Framework.
     execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      '$ErrorActionPreference = "Stop"; Expand-Archive -LiteralPath $env:MANIA_SMOKE_ZIP -DestinationPath $env:MANIA_SMOKE_DIR'], {
+      '$ErrorActionPreference = "Stop"; Add-Type -AssemblyName System.IO.Compression.FileSystem; ' +
+      '[IO.Compression.ZipFile]::ExtractToDirectory($env:MANIA_SMOKE_ZIP, $env:MANIA_SMOKE_DIR)'], {
       ...options, env: { ...process.env, MANIA_SMOKE_ZIP: archive, MANIA_SMOKE_DIR: destination },
     });
   } else if (platform === 'darwin') {
@@ -158,7 +159,7 @@ function stopTestApp(executable, profileArg) {
   }
 }
 
-async function run(rollback = false) {
+async function run({ rollback }) {
   assert.ok(archiveName, 'Run on a supported package platform');
   const archive = path.resolve(process.argv[2] ?? path.join(__dirname, '..', 'dist', archiveName));
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mania package update ')));
@@ -214,8 +215,11 @@ async function run(rollback = false) {
       panel = await verifyNewPanel(profile);
       console.log('The candidate is running. Waiting for its blocked startup confirmation to time out.');
     }
-    await waitFor(() => !fs.existsSync(lock), 'the installer to release its lock');
     const log = path.join(stage, 'failure.log');
+    await waitFor(() => !fs.existsSync(lock), 'the installer to release its lock').catch(error => {
+      if (fs.existsSync(log)) console.error(fs.readFileSync(log, 'utf8').trim());
+      throw error;
+    });
     if (rollback) {
       const reason = fs.readFileSync(log, 'utf8');
       assert.match(reason, /did not confirm startup|未在时限内确认启动/, 'The candidate reached the health check timeout');
@@ -250,7 +254,7 @@ async function run(rollback = false) {
 }
 
 if (require.main === module) {
-  run().then(() => run(true)).catch(error => {
+  run({ rollback: false }).then(() => run({ rollback: true })).catch(error => {
     console.error(error);
     process.exitCode = 1;
   });
