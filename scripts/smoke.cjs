@@ -75,18 +75,27 @@ async function waitFor(check, message, timeout = 15_000) {
 }
 
 async function run() {
-  const { app, BrowserWindow, globalShortcut, session } = require('electron');
+  const { app, BrowserWindow, globalShortcut, session, shell } = require('electron');
   const live = process.argv.includes('--live');
+  const updates = live ? null : { requests: [], opened: [] };
   let feed;
   try {
     feed = await startFeed();
     app.setPath('userData', process.env.SMOKE_PROFILE);
-    // This run exercises the real tosu polling path even when lazer is open on the host.
-    mock.method(require('../lazer-selection.cjs'), 'startLazerSelection', onChange => {
-      onChange({ status: 'waiting', beatmapId: null, source: 'lazer' });
-      return () => {};
-    });
-    if (!live) app.whenReady().then(() => session.defaultSession.protocol.handle('https', fixture));
+    mock.method(require('../lazer-selection.cjs'), 'startLazerSelection', feed.start);
+    if (process.platform === 'win32') mock.method(require('../stable-selection.cjs'), 'startStableSelection', () => () => {});
+    if (updates) {
+      mock.method(shell, 'openExternal', async url => {
+        updates.opened.push(url);
+        if (updates.opened.length === 1) throw new Error('Browser unavailable');
+      });
+      app.whenReady().then(() => session.defaultSession.protocol.handle('https', request => {
+        if (request.url !== 'https://api.github.com/repos/linglin520/mania-tracker-overlay/releases/latest') return fixture(request);
+        const { promise, resolve } = Promise.withResolvers();
+        updates.requests.push(resolve);
+        return promise;
+      }));
+    }
     require('../main.cjs');
     await app.whenReady();
     const win = await waitFor(() => BrowserWindow.getAllWindows()[0], 'create window');
@@ -138,7 +147,7 @@ async function run() {
     await until(visible('help') + ' && !' + visible('guide') + " && typeof window.tracker === 'object'", 'guide dismissed after reload');
     await exerciseMaps({ feed, js, until, visible, click, capture, win, live });
     await exerciseRework({ feed, js, until, visible, click, capture, win, live, example, second });
-    await exerciseAbout({ js, until, click, win });
+    await exerciseAbout({ js, until, click, win, updates, waitFor });
     await click('help');
     await click('guide-example');
 
@@ -189,7 +198,7 @@ async function run() {
     }
     assert.deepEqual(errors, []);
     await feed.disconnect();
-    console.log('PASS: guide, profile, skills, map selection, scores, similar charts, Rework, About, manual lookup and reconnect (simulated local tosu; ' + (live ? 'live Mania Tracker' : 'fixture API + 404') + ')');
+    console.log('PASS: guide, profile, skills, map selection, scores, similar charts, Rework, About, manual lookup and reconnect (simulated native lazer messages; ' + (live ? 'live Mania Tracker' : 'fixture API + 404') + ')');
     app.quit();
   } catch (error) {
     console.error(error);

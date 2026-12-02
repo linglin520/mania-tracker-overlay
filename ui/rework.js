@@ -20,6 +20,7 @@ function createReworkPanel(bridge) {
   let selection = { status: 'waiting', beatmapId: null };
   let id = null;
   let generation = 0;
+  let pendingToken = null;
   let requested = '';
   let timer = null;
   let baseOd = null;
@@ -29,6 +30,10 @@ function createReworkPanel(bridge) {
     requested = '';
     clearTimeout(timer);
     timer = null;
+    if (pendingToken !== null) {
+      bridge.cancelRework(pendingToken);
+      pendingToken = null;
+    }
     card.hidden = true;
     get('rework-feedback').hidden = true;
   }
@@ -41,7 +46,7 @@ function createReworkPanel(bridge) {
   }
 
   function setStatus(state, feedback = '') {
-    const source = selection.source === 'lazer' ? 'osu!lazer' : selection.source === 'tosu' ? 'tosu' : '游戏';
+    const source = selection.source === 'lazer' ? 'osu!lazer' : selection.source === 'stable' ? 'osu!stable' : selection.source === 'tosu' ? 'tosu' : '游戏';
     const label = state === 'waiting' ? '等待连接游戏' : id ? '跟随 ' + source : '已连接 ' + source;
     status.dataset.state = state;
     if (status.textContent !== label) status.textContent = label;
@@ -154,7 +159,8 @@ function createReworkPanel(bridge) {
     get('rework-mods').textContent = [...(mods.length ? [mods.join(' ')] : []), formatRate.format(settings.rate) + '×'].join(' · ');
     const stars = get('rework-stars');
     stars.textContent = revised ? data.sunnyStars.toFixed(2) : '—';
-    stars.dataset.available = String(revised);
+    const thresholds = [1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 8, Infinity];
+    stars.dataset.tier = revised ? String(thresholds.findIndex(limit => data.sunnyStars < limit)) : 'unknown';
     showEstimate(data);
     get('rework-pattern-title').textContent = settings.conversion ? '原谱键型' : '键型分布';
     showPatterns(data.clusters);
@@ -212,9 +218,14 @@ function createReworkPanel(bridge) {
     setStatus('loading', '正在分析 ' + formatRate.format(rate) + '× 的谱面…');
     timer = setTimeout(async () => {
       timer = null;
+      pendingToken = token;
       try {
-        const data = await bridge.rework(requestedId, rate, { od, conversion });
+        const data = await bridge.rework(requestedId, rate, { od, conversion }, token);
         if (token !== generation) return;
+        if (data === null) {
+          invalidate();
+          return;
+        }
         if (data?.id !== requestedId || data.rate !== rate || data.od !== od || data.conversion !== conversion) {
           throw new Error('返回的数据与本次谱面设置不符，请重试。');
         }
@@ -226,6 +237,8 @@ function createReworkPanel(bridge) {
           errorMessage(error, '暂时无法分析这张谱面，请重试。').replace(/sunny/gi, 'Rework');
         setStatus(offline ? 'offline' : 'error', reason);
         get('rework-feedback').hidden = false;
+      } finally {
+        if (pendingToken === token) pendingToken = null;
       }
     }, delay);
   }

@@ -48,6 +48,28 @@
 .about-body h3 { margin: 12px 0 3px; font-size: 13px; font-weight: 850; }
 .about-body p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--dim); }
 .about-body .about-intro { color: #f8e7f0; }
+.about-updates {
+  margin-top: 10px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.about-update-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.about-update-actions button {
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid #96627f;
+  border-radius: 6px;
+  background: #43283c;
+  font-size: 12px;
+  font-weight: 800;
+}
+.about-update-actions button:hover { background: #63374f; }
+.about-update-actions button[aria-disabled="true"] { opacity: .72; cursor: wait; }
+#about-download-update { background: var(--bright); border-color: var(--bright); color: #351126; }
+#about-download-update:hover { background: #ffc4df; }
+#about-update-status:not(:empty) { margin-top: 6px; overflow-wrap: anywhere; }
 #about-project {
   color: var(--bright);
   font-size: 13px;

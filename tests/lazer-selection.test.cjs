@@ -59,6 +59,13 @@ test('lazer watcher drops stale events and reconnects after a startup timeout or
   send(live, frame(557813, 'Hyper'));
   send(sockets[0], frame(557819));
   assert.deepEqual(changes.map(change => change.beatmapId), [null, 557820, 557813]);
+  send(live, { type: 'UserActivityWebSocketMessage', status: 'InSoloGame' });
+  assert.equal(changes.at(-1).playing, true);
+  send(live, frame(557819, 'Hard'));
+  assert.deepEqual([changes.at(-1).beatmapId, changes.at(-1).playing], [557819, true]);
+  send(live, { type: 'UserActivityWebSocketMessage', status: 'ChoosingBeatmap' });
+  assert.equal(changes.at(-1).beatmapId, 557819);
+  assert.ok(!changes.at(-1).playing);
   live.dispatchEvent(new Event('close'));
   assert.equal(changes.at(-1).status, 'waiting');
   t.mock.timers.tick(10);

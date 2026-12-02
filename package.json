@@ -1,7 +1,7 @@
 {
   "name": "mania-tracker-overlay",
   "productName": "Mania Tracker Overlay",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "license": "MIT",
   "author": "linglin520",
@@ -18,13 +18,18 @@
     "rework-calc",
     "rework-patterns",
     "selection.cjs",
+    "stable-selection.cjs",
     "lazer-selection.cjs",
     "lazer-launch.cjs",
+    "updates.cjs",
     "ui"
   ],
   "scripts": {
+    "prestart": "node scripts/build-stable.cjs",
     "start": "electron .",
+    "pretest": "node scripts/build-stable.cjs",
     "test": "node --test tests/*.test.cjs",
+    "pretest:smoke": "node scripts/build-stable.cjs",
     "test:smoke": "node scripts/smoke.cjs",
     "package:win": "node scripts/package.cjs",
     "package:mac": "node scripts/package-mac.cjs",

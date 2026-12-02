@@ -382,10 +382,19 @@ kbd { display: inline-block; padding: 0 4px; border: 1px solid #725569; border-b
 .rw-sr span, #rework-dan-caption { color: var(--rw-dim); font-size: 10px; font-weight: 800; letter-spacing: .025em; }
 #rework-stars {
   min-width: 77px; padding: 1px 8px 3px; border: 1px solid #51619b; border-radius: 10px;
-  background: linear-gradient(120deg, #222c59, #303261); color: #fff083; text-align: center;
+  background: linear-gradient(120deg, #222c59, #303261); color: #b9c2dc; text-align: center;
   font-size: clamp(30px, 8.5vw, 40px); font-weight: 950; line-height: 1; letter-spacing: -1px;
 }
-#rework-stars[data-available="false"] { color: #b9c2dc; }
+#rework-stars[data-tier="0"] { color: #91d7ff; }
+#rework-stars[data-tier="1"] { color: #8ceadd; }
+#rework-stars[data-tier="2"] { color: #b5ed85; }
+#rework-stars[data-tier="3"] { color: #ffe786; }
+#rework-stars[data-tier="4"] { color: #ffb378; }
+#rework-stars[data-tier="5"] { color: #ff94aa; }
+#rework-stars[data-tier="6"] { color: #d8aaff; }
+#rework-stars[data-tier="7"] { color: #ffa6ef; }
+#playback-note { flex: none; margin: 0; padding: 4px var(--side); color: #dbcbdf; font-size: 11px; }
+.game-playing .loading::before, .game-playing .loading::after { animation: none; }
 .rw-estimate { display: flex; flex-direction: column-reverse; align-items: flex-end; min-width: 0; text-align: right; }
 #rework-dan { display: grid; gap: 1px; font-size: clamp(13px, 4vw, 19px); font-weight: 900; line-height: 1.12; overflow-wrap: anywhere; }
 #rework-dan[data-available="false"] { color: var(--rw-dim); }

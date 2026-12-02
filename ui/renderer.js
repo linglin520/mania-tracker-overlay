@@ -16,6 +16,8 @@ let currentView = 'map';
 const views = ['map', 'rework', 'player'];
 const reworkPanel = createReworkPanel(trackerBridge);
 let selection = { status: 'waiting', beatmapId: null };
+let trackingPaused = false;
+let reworkActive = false;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const guideKey = 'maniaTracker.guideCompleted.v1';
 const isMac = trackerBridge.platform === 'darwin';
@@ -33,9 +35,9 @@ const gameName = isLinux ? 'Linux 版 osu!lazer' : isMac ? 'macOS 版 osu!lazer'
 const windowHint = trackerBridge.nativeWayland
   ? 'Wayland 的位置和置顶由桌面窗口规则管理。用已授权的快捷键呼出面板，按 Esc 收起。再次运行程序也能呼出。'
   : '用下面的快捷键呼出或收起面板，按 Esc 也能收起。拖动标题栏可调整位置。';
-const connectionHint = '先正常退出已开的 osu!lazer，再用「启动 osu!lazer」开启选谱连接。' +
-  (isLinux ? '连接后，在游戏中选择一张已上传的 osu!mania 谱面。' : 'Windows 的 osu!stable 可同时运行 tosu，使用默认端口 24050。');
-if (isLinux) byId('connection-hint').textContent = connectionHint;
+const connectionHint = (trackerBridge.platform === 'win32' ? 'osu!stable 直接打开游戏和浮层，在选歌界面切换 mania 难度即可。' : '') +
+  'osu!lazer 请先退出已开的游戏，再用「启动 osu!lazer」开启选谱连接。';
+byId('connection-hint').textContent = connectionHint;
 const steps = [
   ['在选歌时呼出面板', '在 ' + gameName + ' 中，先选无边框或窗口化显示。' + windowHint],
   ['连接游戏选谱', connectionHint],
@@ -56,7 +58,7 @@ let guideIndex = 0;
 let guideReturnFocus = byId('tab-map');
 
 function enterMotion(node) {
-  if (!reducedMotion.matches) {
+  if (!reducedMotion.matches && !selection.playing && !document.hidden) {
     node.animate([{ opacity: 0.45, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }],
       { duration: 170, easing: 'ease-out' });
   }
@@ -308,10 +310,10 @@ function selectView(view) {
     byId(name + '-panel').hidden = !active;
   }
   if (!changed) return;
-  reworkPanel.setActive(view === 'rework');
   if (!guide.hidden) closeGuide();
   document.querySelector('main').scrollTop = 0;
-  if (view === 'map') mapResults.loadScores();
+  syncActivity();
+  if (view === 'player') queueMicrotask(restorePlayer);
 }
 for (const [index, name] of views.entries()) {
   const tab = byId('tab-' + name);
@@ -335,13 +337,17 @@ let guideCompleted = false;
 try { guideCompleted = localStorage.getItem(guideKey) === '1'; } catch { /* Show the guide if preferences cannot be read. */ }
 if (guideCompleted) byId('tab-map').focus();
 else openGuide(byId('tab-map'));
-trackerBridge.getLast().then((last) => {
+let savedPlayer = '';
+function restorePlayer() {
+  if (!savedPlayer || currentView !== 'player' || !guide.hidden || requestNumber || input.value !== savedPlayer) return;
+  search(savedPlayer);
+  input.select();
+}
+trackerBridge.getLast().then(last => {
   if (last && !requestNumber && !input.value) {
+    savedPlayer = last;
     input.value = last;
-    if (guide.hidden) {
-      search(last);
-      if (currentView === 'player') input.select();
-    }
+    restorePlayer();
   }
 }).catch(() => {});
 
@@ -362,12 +368,13 @@ let requestedId = null;
 let displayedId = null;
 let retryInput = null;
 let selectionTimer;
+let autoMapPending = false;
 let activeRate = 1;
 let speedTarget = null;
 let selectedPlayerRevision = 0;
 const mapResults = createMapResults({
   bridge: trackerBridge,
-  viewIsActive: () => currentView === 'map',
+  viewIsActive: () => currentView === 'map' && canFollow(),
   choosePlayer: () => { selectView('player'); focusSearch(); },
   openRecommendation: id => {
     mapInput.value = String(id);
@@ -513,6 +520,8 @@ function clearMap(message, loading = false) {
   mapRevision++;
   mapResults.clear();
   clearTimeout(selectionTimer);
+  selectionTimer = null;
+  autoMapPending = false;
   displayedId = null;
   speedTarget = null;
   updateSpeedButtons();
@@ -525,8 +534,9 @@ function clearMap(message, loading = false) {
   mapNotice.textContent = message;
 }
 
-async function loadBeatmap(inputValue, rate = 1) {
+async function loadBeatmap(inputValue, rate = 1, automatic = false) {
   clearMap('正在读取 Mania Tracker 谱面数据…', true);
+  autoMapPending = automatic;
   activeRate = rate;
   if (Number.isSafeInteger(inputValue) && inputValue > 0) speedTarget = inputValue;
   updateSpeedButtons();
@@ -541,11 +551,13 @@ async function loadBeatmap(inputValue, rate = 1) {
     retryInput = inputValue;
     byId('map-retry').hidden = false;
     byId('map-example').hidden = false;
+  } finally {
+    if (revision === mapRevision) autoMapPending = false;
   }
 }
 
 function selectionSource() {
-  return selection.source === 'lazer' ? 'osu!lazer' : selection.source === 'tosu' ? 'tosu' : '游戏';
+  return selection.source === 'lazer' ? 'osu!lazer' : selection.source === 'stable' ? 'osu!stable' : selection.source === 'tosu' ? 'tosu' : '游戏';
 }
 
 function updateMapControls() {
@@ -566,7 +578,16 @@ function updateMapControls() {
 
 function applyGameSelection() {
   updateMapControls();
-  if (!followGame) return;
+  if (!followGame || currentView !== 'map' || !canFollow()) {
+    if (selectionTimer || autoMapPending) {
+      clearTimeout(selectionTimer);
+      selectionTimer = null;
+      autoMapPending = false;
+      mapRevision++;
+      requestedId = null;
+    }
+    return;
+  }
   if (selection.status !== 'selected' || !Number.isSafeInteger(selection.beatmapId) || selection.beatmapId <= 0) {
     requestedId = null;
     const descriptions = {
@@ -580,7 +601,10 @@ function applyGameSelection() {
   if (requestedId === selection.beatmapId) return;
   requestedId = selection.beatmapId;
   clearMap('正在读取这张谱面…', true);
-  selectionTimer = setTimeout(() => loadBeatmap(requestedId), 250);
+  selectionTimer = setTimeout(() => {
+    selectionTimer = null;
+    loadBeatmap(requestedId, 1, true);
+  }, 250);
 }
 
 function manualLookup(value) {
@@ -648,17 +672,38 @@ async function launchGame() {
 byId('launch-lazer').addEventListener('click', launchGame);
 byId('guide-launch').addEventListener('click', launchGame);
 
+function canFollow() {
+  return !trackingPaused && !document.hidden && !selection.playing;
+}
+
+function syncActivity(selectionChanged = false) {
+  const active = currentView === 'rework' && canFollow();
+  if (reworkActive && !active) reworkPanel.setActive(false);
+  if (selectionChanged && !trackingPaused) reworkPanel.setSelection(selection);
+  if (!reworkActive && active) reworkPanel.setActive(true);
+  reworkActive = active;
+  document.documentElement.classList.toggle('game-playing', Boolean(selection.playing));
+  const playNote = byId('playback-note');
+  playNote.hidden = !selection.playing || currentView === 'player';
+  if (!playNote.hidden) {
+    playNote.textContent = currentView === 'map' && followGame && displayedId && displayedId !== selection.beatmapId
+      ? '游玩中，卡片保留上一张谱面。返回选歌后更新。' : '游玩中，自动分析暂停。返回选歌后更新。';
+  }
+  applyGameSelection();
+  if (currentView === 'map' && canFollow()) mapResults.loadScores();
+}
+
+function receiveSelection(next) {
+  trackingPaused = next.status === 'paused';
+  if (!trackingPaused) selection = next;
+  syncActivity(!trackingPaused);
+}
+document.addEventListener('visibilitychange', () => syncActivity());
 trackerBridge.onSelection(next => {
   selectionRevision++;
-  selection = next;
-  reworkPanel.setSelection(next);
-  applyGameSelection();
+  receiveSelection(next);
 });
-applyGameSelection();
+syncActivity();
 trackerBridge.getSelection().then(initial => {
-  if (!selectionRevision) {
-    selection = initial;
-    reworkPanel.setSelection(initial);
-    applyGameSelection();
-  }
+  if (!selectionRevision) receiveSelection(initial);
 }).catch(() => {});

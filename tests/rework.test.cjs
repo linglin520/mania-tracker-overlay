@@ -280,3 +280,28 @@ test('invalid inputs and options reach neither the transport nor the calculator'
   }
   assert.equal(calls, 0);
 });
+
+test('canceling a Rework lookup stops waiting while preserving its shared Tracker request', { timeout: 3000 }, async () => {
+  const catalog = Promise.withResolvers();
+  const controller = new AbortController();
+  let catalogCalls = 0;
+  const transport = url => {
+    if (url !== endpoint) return response(baseAnalysis);
+    catalogCalls++;
+    return catalog.promise;
+  };
+  let calculationSignal;
+  const obsolete = assert.rejects(lookupRework(id, 1, transport, {}, (_id, _rate, _fetch, _options, signal) => {
+    calculationSignal = signal;
+    return missingMapFile();
+  }, controller.signal), { name: 'AbortError' });
+  controller.abort();
+  await obsolete;
+  assert.equal(calculationSignal, controller.signal);
+  assert.equal(calculationSignal.aborted, true);
+
+  const retry = lookupRework(id, 1, transport, {}, missingMapFile);
+  catalog.resolve(response({ entry: catalogEntry }));
+  assert.equal((await retry).sunnyStars, catalogEntry.sunnyStars);
+  assert.equal(catalogCalls, 1);
+});

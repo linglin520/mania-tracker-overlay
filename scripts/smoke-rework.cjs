@@ -11,10 +11,11 @@ const slow = { id: 8200001, set: 7200001, title: 'Late fixture', artist: 'Fixtur
 const partial = { id: 8200002, set: 7200002, title: 'Partial fixture', artist: 'Fixture', version: 'Partial' };
 const empty = { id: 8200003, set: 7200003, title: 'Missing stars', artist: 'Fixture', version: 'Unrated' };
 const fileOnly = { id: 8200004, set: 7200004, title: 'File-only fixture', artist: 'Fixture', version: '4K' };
+const zero = { id: 8200005, set: 7200005, title: 'Two notes', artist: 'Fixture', version: 'Beginner' };
 let releaseCatalog;
 
 function reworkFileFixture(url, maps) {
-  const map = [fileOnly, ...maps].find(item => url.pathname === '/osu/' + item.id);
+  const map = [zero, fileOnly, ...maps].find(item => url.pathname === '/osu/' + item.id);
   if (!map) return new Response('', { status: 404 });
   const keys = map.keyCount || 4;
   const notes = [];
@@ -28,6 +29,7 @@ function reworkFileFixture(url, maps) {
     add(i + 2, 12_000 + 150 * i);
   }
   for (let i = 0; i < 80; i++) add(i, 25_000 + 120 * i, i % 2 ? 0 : 300);
+  if (map === zero) notes.splice(2);
   const chart = [
     'osu file format v14', '[General]', 'Mode: 3',
     '[Metadata]', 'Title:' + map.title, 'Artist:' + map.artist, 'Version:' + map.version,
@@ -120,6 +122,7 @@ async function exerciseRework({ feed, js, until, visible, click, capture, win, l
     assert.equal(await js(`document.querySelector(${JSON.stringify(selector)}).getAttribute('aria-pressed')`), 'true');
   }
   assert.equal(await read('tab-rework'), 'Rework');
+  if (!live) assert.equal(await js("getComputedStyle(document.querySelector('#rework-stars')).color"), 'rgb(216, 170, 255)');
   assert.match(await js("document.querySelector('#rework-panel').innerText"), /Rework 星级/);
   assert.doesNotMatch(await js("document.querySelector('#rework-panel').innerText"), /sunny/i);
   assert.equal(await read('rework-keys'), '4K');
@@ -197,6 +200,14 @@ async function exerciseRework({ feed, js, until, visible, click, capture, win, l
   assert.equal(await js(`document.querySelector(${JSON.stringify(preset(1))}).getAttribute('aria-pressed')`), 'true');
   assert.equal(await read('rework-keys'), '6K');
   await checkPattern();
+  feed.play(true);
+  await until(visible('playback-note'), 'Rework pauses on entry to gameplay');
+  assert.equal(await js(visible('rework-card')), true, 'keep completed Rework visible');
+  feed.select(example);
+  await delay(350);
+  assert.equal(await js(visible('rework-card')), false, 'wait to analyze the next difficulty until song select');
+  feed.play(false);
+  await current(example);
   feed.select(null);
   await until(status('no-map') + ' && !' + visible('rework-card'), 'no online selection clears previous ratings');
 
@@ -214,9 +225,14 @@ async function exerciseRework({ feed, js, until, visible, click, capture, win, l
     assert.equal(await read('rework-title'), partial.title);
     assert.equal(await read('rework-official'), '6.11 ★');
     assert.equal(await read('rework-stars'), '—');
+    assert.equal(await js("document.querySelector('#rework-stars').dataset.tier"), 'unknown');
     assert.equal(await read('rework-delta'), '—');
     feed.select(empty);
     await until(status('empty'), 'a map without either star value');
+    feed.select(zero);
+    await current(zero, 'partial');
+    assert.equal(await read('rework-stars'), '0.00');
+    assert.equal(await js("getComputedStyle(document.querySelector('#rework-stars')).color"), 'rgb(145, 215, 255)');
     feed.select(fileOnly);
     await current(fileOnly, 'partial');
     await checkLocal(7, 'real worker calculates a chart absent from the API');
@@ -230,7 +246,7 @@ async function exerciseRework({ feed, js, until, visible, click, capture, win, l
   await until(visible('map-card') + ` && document.querySelector('#map-id').textContent === '#${second.id}'`, 'normal follow restored');
 }
 
-async function exerciseAbout({ js, until, click, win }) {
+async function exerciseAbout({ js, until, click, win, updates, waitFor }) {
   await click('about-open');
   await until("document.querySelector('#about-dialog').open", 'About dialog opens');
   const copy = await js("document.querySelector('#about-dialog').innerText");
@@ -241,7 +257,44 @@ async function exerciseAbout({ js, until, click, win }) {
   assert.match(copy, /独立/);
   assert.match(copy, /第三方|无隶属关系/);
   assert.match(await js("document.querySelector('#about-project').textContent + (document.querySelector('#about-project').href || '')"), /https:\/\/github\.com\/linglin520\/mania-tracker-overlay/);
-  assert.ok((await js("document.querySelector('#about-version').textContent")).includes(require('../package.json').version));
+  const { version } = require('../package.json');
+  assert.ok((await js("document.querySelector('#about-version').textContent")).includes(version));
+  if (updates) {
+    const status = "document.querySelector('#about-update-status').textContent";
+    const pending = "document.querySelector('#about-check-update').getAttribute('aria-disabled') === 'true'";
+    const hidden = "document.querySelector('#about-download-update').hidden";
+    const release = tag_name => Response.json({ tag_name, draft: false, prerelease: false, html_url: 'https://example.invalid/' });
+    const check = async response => {
+      const index = updates.requests.length;
+      await click('about-check-update');
+      await until(`${pending} && ${status}.includes('正在检查') && ${hidden}`, 'update check pending');
+      await click('about-check-update');
+      const resolve = await waitFor(() => updates.requests[index], 'request to GitHub');
+      resolve(response);
+      await until(`!(${pending})`, 'update check completes');
+      assert.equal(updates.requests.length, index + 1, 'Only one update check runs at a time');
+    };
+    assert.equal(updates.requests.length, 0, 'Updates are only checked on demand');
+    assert.equal(await js(hidden), true);
+    await check(Response.error());
+    assert.match(await js(status), /检查网络后重试/);
+    assert.equal(await js("document.querySelector('#about-check-update').textContent"), '重试检查');
+    assert.equal(await js(hidden), true);
+    await check(release('v' + version));
+    assert.match(await js(status), /无需更新/);
+    assert.equal(await js(hidden), true);
+    const nextVersion = `${BigInt(version.split('.')[0]) + 1n}.0.0`;
+    await check(release('v' + nextVersion));
+    assert.equal(await js(status), `发现新版本 ${nextVersion}。`);
+    assert.equal(await js(hidden), false);
+    assert.deepEqual(updates.opened, []);
+    await click('about-download-update');
+    await until(`${status}.includes('无法打开默认浏览器')`, 'browser launch failure');
+    await click('about-download-update');
+    await until(`${status}.includes('已在默认浏览器中打开')`, 'opens download in default browser');
+    const downloadPage = 'https://github.com/linglin520/mania-tracker-overlay/releases/latest';
+    assert.deepEqual(updates.opened, [downloadPage, downloadPage]);
+  }
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
   await until("!document.querySelector('#about-dialog').open && document.activeElement.id === 'about-open'", 'Esc closes About and restores focus');

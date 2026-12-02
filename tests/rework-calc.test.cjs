@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHook } = require('node:async_hooks');
+const { Worker } = require('node:worker_threads');
 const { calculateRework } = require('../rework-calc/index.cjs');
 
 function chart(id) {
@@ -115,4 +117,128 @@ test('limits outstanding jobs even before the first download finishes', async ()
     close();
     await results;
   }
+});
+
+test('canceling queued rates and an in-flight chart releases capacity for the latest map', { timeout: 5000 }, async () => {
+  const started = Promise.withResolvers();
+  const obsoleteResponse = Promise.withResolvers();
+  const disposed = Promise.withResolvers();
+  const calls = [];
+  let obsoleteSignal;
+  const transport = (url, { signal }) => {
+    const id = Number(url.split('/').at(-1));
+    calls.push(id);
+    if (id !== 401) return new Response(chart(id));
+    obsoleteSignal = signal;
+    started.resolve();
+    return obsoleteResponse.promise;
+  };
+  const oldMap = new AbortController();
+  const obsolete = assert.rejects(calculateRework(401, 1, transport, {}, oldMap.signal), { name: 'AbortError' });
+  await started.promise;
+  const oldRates = new AbortController();
+  const queued = [0.75, 1, 1.25, 1.5, 2].map(rate =>
+    assert.rejects(calculateRework(402, rate, transport, {}, oldRates.signal), { name: 'AbortError' }));
+  oldRates.abort();
+  oldMap.abort();
+  assert.equal(obsoleteSignal.aborted, true);
+  await Promise.all([obsolete, ...queued]);
+  assert.equal((await calculateRework(403, 1, transport)).id, 403);
+  assert.deepEqual(calls, [401, 403]);
+
+  // A transport that delivers its response after cancellation should release its body too.
+  obsoleteResponse.resolve(new Response(new ReadableStream({ cancel: () => disposed.resolve() })));
+  await disposed.promise;
+});
+
+test('canceling during a streamed chart closes its reader', { timeout: 5000 }, async () => {
+  const reading = Promise.withResolvers();
+  const canceled = Promise.withResolvers();
+  const transport = () => new Response(new ReadableStream({
+    pull: () => reading.resolve(),
+    cancel: () => canceled.resolve(),
+  }, { highWaterMark: 0 }));
+  const controller = new AbortController();
+  const result = assert.rejects(calculateRework(404, 1, transport, {}, controller.signal), { name: 'AbortError' });
+  await reading.promise;
+  controller.abort();
+  await Promise.all([result, canceled.promise]);
+});
+
+test('canceling one caller keeps a shared calculation alive for the remaining caller', { timeout: 5000 }, async () => {
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  let calls = 0;
+  const transport = (_url, { signal }) => {
+    calls++;
+    started.resolve(signal);
+    return response.promise;
+  };
+  const controller = new AbortController();
+  const obsolete = assert.rejects(calculateRework(405, 1, transport, {}, controller.signal), { name: 'AbortError' });
+  const shared = calculateRework(405, 1, transport);
+  const signal = await started.promise;
+  controller.abort();
+  await obsolete;
+  assert.equal(signal.aborted, false);
+  response.resolve(new Response(chart(405)));
+  assert.equal((await shared).id, 405);
+  assert.equal(calls, 1);
+});
+
+test('a canceled worker terminates before its replacement starts and keeps the downloaded chart', { timeout: 5000 }, async t => {
+  const started = Promise.withResolvers();
+  const stopped = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const terminate = Worker.prototype.terminate;
+  let starts = 0;
+  let calls = 0;
+  const hook = createHook({ init(_id, type) {
+    if (type === 'WORKER') {
+      starts++;
+      started.resolve();
+    }
+  } });
+  t.mock.method(Worker.prototype, 'terminate', function () {
+    return terminate.call(this).then(code => {
+      stopped.resolve();
+      return release.promise.then(() => code);
+    });
+  });
+  hook.enable();
+  try {
+    const transport = () => {
+      calls++;
+      return new Response(chart(406));
+    };
+    const controller = new AbortController();
+    const obsolete = assert.rejects(calculateRework(406, 1, transport, {}, controller.signal), { name: 'AbortError' });
+    await started.promise;
+    controller.abort();
+    const replacement = calculateRework(406, 1, transport);
+    await Promise.all([obsolete, stopped.promise]);
+    assert.equal(starts, 1);
+    release.resolve();
+    assert.equal((await replacement).id, 406);
+    assert.equal(starts, 2);
+    assert.equal(calls, 1);
+  } finally {
+    release.resolve();
+    hook.disable();
+  }
+});
+
+test('large charts evict older source text while keeping successful scores cached', { timeout: 7000 }, async () => {
+  const calls = [];
+  const padding = '\n//' + 'a'.repeat(2 * 1024 * 1024);
+  const transport = url => {
+    const id = Number(url.split('/').at(-1));
+    calls.push(id);
+    return new Response(chart(id) + padding);
+  };
+  const first = await calculateRework(407, 1, transport);
+  await calculateRework(408, 1, transport);
+  assert.deepEqual(await calculateRework(407, 1, transport), first);
+  await calculateRework(407, 1.25, transport);
+  assert.deepEqual(calls, [407, 408, 407]);
 });

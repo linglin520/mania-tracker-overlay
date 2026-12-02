@@ -26,6 +26,7 @@
     <button type="button" id="tab-rework" role="tab" aria-selected="false" aria-controls="rework-panel" tabindex="-1">Rework</button>
     <button type="button" id="tab-player" role="tab" aria-selected="false" aria-controls="player-panel" tabindex="-1">玩家统计</button>
   </nav>
+  <p id="playback-note" role="status" hidden>游玩中，自动分析暂停。返回选歌后更新。</p>
   <main>
     <section id="guide" aria-labelledby="guide-title" hidden>
       <div class="guide-top">
@@ -68,7 +69,7 @@
       <div id="map-message">
         <p id="map-notice" role="status"></p>
         <div id="connection-help">
-          <p id="connection-hint">lazer 已打开时，请先正常退出，再从这里启动以启用选谱连接。Windows 的 stable 可同时运行使用默认端口 24050 的 tosu。</p>
+          <p id="connection-hint">选择有线上难度 ID 的 osu!mania 谱面，即可查看评级。</p>
           <button type="button" id="launch-lazer" class="text-action">启动 osu!lazer</button>
           <p id="launch-status" class="muted" role="status" hidden></p>
         </div>

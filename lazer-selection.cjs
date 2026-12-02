@@ -1,4 +1,6 @@
 const endpoint = 'ws://127.0.0.1:49727/';
+const gameplay = new Set(['InSoloGame', 'InMultiplayerGame', 'InPlaylistGame', 'PlayingDailyChallenge',
+  'WatchingReplay', 'SpectatingUser', 'SpectatingMultiplayerGame', 'TestingBeatmap']);
 
 function state(status) {
   return { status, beatmapId: null, source: 'lazer' };
@@ -50,6 +52,8 @@ function startLazerSelection(onChange, {
       return;
     }
     socket = current;
+    let map;
+    let playing = false;
 
     function reconnect() {
       if (stopped || socket !== current) return;
@@ -77,8 +81,14 @@ function startLazerSelection(onChange, {
         reconnect();
         return;
       }
-      const selection = readLazerSelection(message);
-      if (selection) notify(selection);
+      if (message?.type === 'UserActivityWebSocketMessage' && typeof message.status === 'string') {
+        playing = gameplay.has(message.status);
+      } else {
+        const selection = readLazerSelection(message);
+        if (!selection) return;
+        map = selection;
+      }
+      if (map) notify(playing ? { ...map, playing: true } : map);
     });
     current.addEventListener('error', reconnect);
     current.addEventListener('close', reconnect);

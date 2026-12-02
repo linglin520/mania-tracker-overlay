@@ -30,6 +30,9 @@ jobs:
           $folder = Join-Path $env:RUNNER_TEMP 'mania-package'
           $profileDir = Join-Path $env:RUNNER_TEMP 'mania-package-profile'
           Expand-Archive -Path dist/Mania-Tracker-Overlay-Windows-x64.zip -DestinationPath $folder
+          $reader = Join-Path $folder 'Mania-Tracker-Overlay/resources/app/stable-selection.cjs'
+          node -e "require(process.argv[1]).readStableOnce().then(s => require('node:assert/strict').equal(s.status, 'waiting'))" "$reader"
+          if ($LASTEXITCODE -ne 0) { throw 'The packaged stable reader failed the no-game check.' }
           $exe = Join-Path $folder 'Mania-Tracker-Overlay/ManiaTrackerOverlay.exe'
           $appProcess = Start-Process $exe -ArgumentList "--user-data-dir=`"$profileDir`"" -PassThru
           try {

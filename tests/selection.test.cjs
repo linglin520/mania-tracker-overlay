@@ -83,6 +83,7 @@ test('deduplicates polls, clears disconnected maps, reconnects and prefers a liv
   const events = [];
   const snapshots = [map(1), map(1), null, map(2)];
   const stop = startSelection(value => events.push(value), {
+    useTosu: true, startStable: null,
     startLazer(notify) { emitLazer = notify; return () => { stopped = true; }; },
     readTosu() {
       const data = snapshots[Math.min(polls++, snapshots.length - 1)];
@@ -99,6 +100,8 @@ test('deduplicates polls, clears disconnected maps, reconnects and prefers a liv
     emitLazer({ status: 'no-map', source: 'lazer', beatmapId: null });
     assert.equal(events.at(-1).status, 'no-map');
     emitLazer({ status: 'waiting', source: 'lazer', beatmapId: null });
+    assert.equal(events.at(-1).status, 'waiting');
+    await delay(5);
     assert.equal(events.at(-1).beatmapId, 2);
   } finally {
     stop();
@@ -113,6 +116,7 @@ test('stopping cancels in-flight polling and suppresses late results', async () 
   let finish, signal;
   const events = [];
   const stop = startSelection(value => events.push(value), {
+    useTosu: true, startStable: null,
     startLazer: () => () => {},
     readTosu(requestSignal) {
       signal = requestSignal;
@@ -124,4 +128,66 @@ test('stopping cancels in-flight polling and suppresses late results', async () 
   finish(readTosuSelection(map()));
   await delay(1);
   assert.deepEqual(events.map(v => v.status), ['waiting']);
+});
+
+test('stable works without tosu and releases its reader while lazer is connected', async () => {
+  const events = [];
+  let lazer, stable, stableStarts = 0, stableStops = 0, tosuReads = 0;
+  const stop = startSelection(next => events.push(next), {
+    startLazer(notify) { lazer = notify; return () => {}; },
+    stableDelayMs: 0,
+    startStable(notify) {
+      stableStarts++;
+      stable = notify;
+      return () => { stableStops++; };
+    },
+    readTosu() { tosuReads++; return readTosuSelection(map()); }
+  });
+  try {
+    stable({ status: 'selected', source: 'stable', beatmapId: 12 });
+    assert.equal(events.at(-1).beatmapId, 12);
+    stable({ status: 'selected', source: 'stable', beatmapId: 12, playing: true });
+    assert.equal(events.at(-1).playing, true);
+    lazer({ status: 'no-map', source: 'lazer', beatmapId: null });
+    assert.equal(stableStops, 1);
+    stable({ status: 'selected', source: 'stable', beatmapId: 13 });
+    assert.equal(events.at(-1).source, 'lazer');
+    lazer({ status: 'waiting', source: 'lazer', beatmapId: null });
+    assert.equal(events.at(-1).status, 'waiting');
+    assert.equal(stableStarts, 2);
+    stable({ status: 'selected', source: 'stable', beatmapId: 14 });
+    assert.equal(events.at(-1).beatmapId, 14);
+    stable({ status: 'waiting', source: 'stable', beatmapId: null });
+    await delay(1);
+    assert.equal(tosuReads, 0);
+  } finally {
+    stop();
+  }
+  assert.equal(stableStops, 2);
+});
+
+test('optional tosu cannot overwrite native selection with a late response', async () => {
+  let lazer, resolve, signal;
+  let reads = 0;
+  const events = [];
+  const stop = startSelection(next => events.push(next), {
+    useTosu: true, startStable: null,
+    startLazer(notify) { lazer = notify; return () => {}; },
+    readTosu(requestSignal) {
+      reads++;
+      signal = requestSignal;
+      return new Promise(finish => { resolve = finish; });
+    },
+    pollMs: 2,
+  });
+  try {
+    lazer({ status: 'selected', source: 'lazer', beatmapId: 2 });
+    assert.ok(signal.aborted);
+    resolve(readTosuSelection(map(1)));
+    await delay(12);
+    assert.equal(events.at(-1).beatmapId, 2);
+    assert.equal(reads, 1);
+  } finally {
+    stop();
+  }
 });

@@ -15,6 +15,13 @@
     </div>
     <div class="about-body">
       <p class="about-intro">在 osu!mania 选歌时查看谱面难度、成绩榜和玩家统计。</p>
+      <div class="about-updates">
+        <div class="about-update-actions">
+          <button id="about-check-update" type="button">检查更新</button>
+          <button id="about-download-update" type="button" title="在默认浏览器中打开 GitHub 下载页" hidden>前往下载</button>
+        </div>
+        <p id="about-update-status" role="status"></p>
+      </div>
       <h3>声明</h3>
       <p>这是独立的社区工具，与 osu! 和 Mania Tracker 均无隶属关系。成绩和玩家统计来自 Mania Tracker 的公开数据。Rework 展示所选条件下的难度，段位估算仅供选谱参考。</p>
       <h3>开源与归属</h3>
@@ -28,6 +35,49 @@
   const versionLabel = dialog.querySelector('#about-version');
   versionLabel.textContent = version ? '版本 ' + version : '';
   versionLabel.hidden = !version;
+
+  const checkUpdate = dialog.querySelector('#about-check-update');
+  const downloadUpdate = dialog.querySelector('#about-download-update');
+  const updateStatus = dialog.querySelector('#about-update-status');
+  const updateMessages = {
+    current: '当前版本无需更新。',
+    unpublished: 'GitHub 暂无正式版本。',
+    offline: '无法连接 GitHub，请检查网络后重试。',
+    timeout: '连接 GitHub 超时，请重试。',
+    error: '无法获取 GitHub 版本信息，请稍后重试。',
+  };
+  checkUpdate.addEventListener('click', async () => {
+    if (checkUpdate.getAttribute('aria-disabled') === 'true') return;
+    checkUpdate.setAttribute('aria-disabled', 'true');
+    checkUpdate.textContent = '检查更新';
+    downloadUpdate.hidden = true;
+    updateStatus.textContent = '正在检查 GitHub…';
+    let result;
+    try { result = await window.tracker.checkForUpdates(); }
+    catch { result = { status: 'error' }; }
+    if (result.status === 'available') {
+      updateStatus.textContent = '发现新版本 ' + result.version + '。';
+      downloadUpdate.hidden = false;
+    } else {
+      updateStatus.textContent = updateMessages[result.status] ?? updateMessages.error;
+      if (['offline', 'timeout', 'error'].includes(result.status)) checkUpdate.textContent = '重试检查';
+    }
+    checkUpdate.removeAttribute('aria-disabled');
+  });
+  downloadUpdate.addEventListener('click', async () => {
+    if (downloadUpdate.hidden || checkUpdate.getAttribute('aria-disabled') === 'true') return;
+    checkUpdate.setAttribute('aria-disabled', 'true');
+    downloadUpdate.setAttribute('aria-disabled', 'true');
+    try {
+      await window.tracker.openLatestRelease();
+      updateStatus.textContent = '已在默认浏览器中打开 GitHub 下载页。';
+    } catch {
+      updateStatus.textContent = '无法打开默认浏览器，请重试。';
+    } finally {
+      downloadUpdate.removeAttribute('aria-disabled');
+      checkUpdate.removeAttribute('aria-disabled');
+    }
+  });
 
   const link = dialog.querySelector('#about-project');
   link.href = projectUrl;

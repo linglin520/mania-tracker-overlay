@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const manifest = require('../package.json');
+const { buildStableReader } = require('./build-stable.cjs');
 
 const project = path.resolve(__dirname, '..');
 const product = 'Mania-Tracker-Overlay';
@@ -42,9 +43,12 @@ try {
   for (const file of manifest.files) {
     fs.cpSync(path.join(project, file), path.join(app, file), { recursive: true });
   }
+  fs.copyFileSync(buildStableReader(), path.join(app, 'stable-reader.exe'));
   fs.copyFileSync(path.join(project, 'LICENSE'), path.join(bundle, 'LICENSE'));
   fs.copyFileSync(path.join(project, 'README.md'), path.join(bundle, '使用说明.md'));
   fs.cpSync(path.join(project, 'docs'), path.join(bundle, 'docs'), { recursive: true });
+  fs.copyFileSync(path.join(project, 'stable', 'ORIGIN.md'), path.join(bundle, 'docs', 'osu-stable-reader.md'));
+  fs.copyFileSync(path.join(project, 'stable', 'LICENSE.rtosu.txt'), path.join(bundle, 'docs', 'LICENSE.rtosu.txt'));
 
   const zip = path.join(outputTemp, filename);
   if (process.platform === 'win32') {

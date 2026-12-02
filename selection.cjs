@@ -15,8 +15,9 @@ function label(value) {
 function readTosuSelection(data) {
   if (!Number.isInteger(data?.state?.number)) return waiting;
   const map = data.beatmap;
+  const activity = data.state.number === 2 ? { playing: true } : {};
   if (!mapScreens.has(data.state.number) || !Number.isSafeInteger(map?.id) || map.id <= 0) {
-    return { status: 'no-map', beatmapId: null, source: 'tosu' };
+    return { status: 'no-map', beatmapId: null, source: 'tosu', ...activity };
   }
   // Older v2 builds had only settings.mode. A known source ruleset takes
   // precedence so an osu!standard convert cannot open a native mania board.
@@ -24,11 +25,12 @@ function readTosuSelection(data) {
   const mode = map.mode?.number ?? selectedMode;
   if (!Number.isInteger(mode)) return waiting;
   if (mode !== 3 || (Number.isInteger(selectedMode) && selectedMode !== 3) || map.isConvert === true) {
-    return { status: 'unsupported', beatmapId: null, source: 'tosu' };
+    return { status: 'unsupported', beatmapId: null, source: 'tosu', ...activity };
   }
   return {
     status: 'selected', source: 'tosu', beatmapId: map.id,
     title: label(map.title), artist: label(map.artist), version: label(map.version),
+    ...activity,
   };
 }
 
@@ -66,42 +68,106 @@ function requestTosu(signal) {
 }
 
 function startSelection(onChange, {
-  readTosu = requestTosu, startLazer = startLazerSelection,
-  pollMs = 800, retryMs = 3_000, timeoutMs = 2_000,
+  useTosu = false, readTosu = requestTosu, startLazer = startLazerSelection,
+  startStable = process.platform === 'win32' ? require('./stable-selection.cjs').startStableSelection : null,
+  pollMs = 800, playPollMs = 4000, retryMs = 3000, timeoutMs = 2000, stableDelayMs = 250,
 } = {}) {
-  const lifetime = new AbortController();
-  let lazer, tosu = waiting, lastKey, timer;
+  let stopped = false;
+  const disconnected = { status: 'waiting', beatmapId: null };
+  let lazer, stable, stopStable, stableTimer, tosu = disconnected, lastKey, timer, request;
+
+  function hasLazer() {
+    return lazer && (lazer.status !== 'waiting' || lazer.playing === true);
+  }
+
+  function hasStable() {
+    return stable && (stable.status !== 'waiting' || stable.playing === true);
+  }
+
   function publish() {
-    if (lifetime.signal.aborted) return;
-    const selection = lazer && lazer.status !== 'waiting' ? lazer : tosu;
+    const selection = hasLazer() ? lazer : hasStable() ? stable : tosu;
     const key = JSON.stringify(selection);
-    if (key !== lastKey) {
+    if (!stopped && key !== lastKey) {
       lastKey = key;
       onChange(selection);
     }
   }
-  publish();
-  const stopLazer = startLazer(value => {
-    lazer = value;
-    publish();
-  });
+
   async function poll() {
+    if (!useTosu || stopped || hasLazer() || hasStable() || request) return;
+    const controller = new AbortController();
+    request = controller;
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let next;
     try {
-      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(timeoutMs)]);
-      tosu = await readTosu(signal);
+      next = await readTosu(controller.signal);
     } catch {
-      tosu = waiting;
+      next = waiting;
+    } finally {
+      clearTimeout(timeout);
     }
-    if (lifetime.signal.aborted) return;
+    if (request !== controller || stopped) return;
+    request = null;
+    tosu = next;
     publish();
-    if (lifetime.signal.aborted) return;
-    timer = setTimeout(poll, tosu.status === 'waiting' ? retryMs : pollMs);
+    if (stopped || hasLazer() || hasStable()) return;
+    const delay = tosu.status === 'waiting' ? retryMs : tosu.playing ? playPollMs : pollMs;
+    timer = setTimeout(() => { timer = null; void poll(); }, delay);
     timer.unref?.();
   }
-  void poll();
-  return () => {
-    lifetime.abort();
+
+  function stopPoll() {
     clearTimeout(timer);
+    timer = null;
+    request?.abort();
+    request = null;
+  }
+
+  function resumeFallbacks() {
+    if (startStable && !stopStable) {
+      stopStable = startStable(value => {
+        if (stopped || hasLazer()) return;
+        const wasStable = hasStable();
+        stable = value;
+        if (hasStable()) {
+          stopPoll();
+          tosu = disconnected;
+        }
+        publish();
+        if (wasStable && !hasStable()) void poll();
+      });
+    }
+    if (!timer) void poll();
+  }
+
+  publish();
+  const stopLazer = startLazer(value => {
+    if (stopped) return;
+    const wasLazer = hasLazer();
+    lazer = value;
+    if (hasLazer()) {
+      clearTimeout(stableTimer);
+      stopPoll();
+      stopStable?.();
+      stopStable = null;
+      stable = null;
+      tosu = disconnected;
+      publish();
+    } else if (wasLazer) {
+      publish();
+      resumeFallbacks();
+    }
+  });
+  if (!hasLazer()) {
+    // Give an already-running lazer time to respond before launching a Windows helper.
+    if (startStable && stableDelayMs > 0) stableTimer = setTimeout(resumeFallbacks, stableDelayMs);
+    else resumeFallbacks();
+  }
+  return () => {
+    stopped = true;
+    clearTimeout(stableTimer);
+    stopPoll();
+    stopStable?.();
     stopLazer();
   };
 }

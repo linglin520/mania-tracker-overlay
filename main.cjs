@@ -8,6 +8,7 @@ const { lookupRework } = require('./rework.cjs');
 const { version } = require('./package.json');
 const { startSelection } = require('./selection.cjs');
 const { launchLazer } = require('./lazer-launch.cjs');
+const { checkForUpdates, latestReleasePage } = require('./updates.cjs');
 
 const isMac = process.platform === 'darwin';
 const isLinux = process.platform === 'linux';
@@ -18,11 +19,53 @@ const isWayland = isLinux && (ozonePlatform === 'wayland' ||
 if (isLinux) app.setDesktopName('io.github.linglin520.ManiaTrackerOverlay.desktop');
 const shortcut = isMac ? 'Control+Option+M' : 'Control+Alt+M';
 const windowLevel = isMac ? 'floating' : 'pop-up-menu';
+const reworkRequests = new WeakMap();
 let panel;
 let lastSearch;
 let searchSequence = 0;
 let selection = { status: 'waiting', beatmapId: null };
 let stopSelection;
+let reconnectTimer;
+const paused = { status: 'paused', beatmapId: null };
+
+function publishSelection(next) {
+  selection = next;
+  if (next.playing) cancelRework(panel.webContents);
+  panel.webContents.send('selection-changed', next);
+}
+
+function resumeSelection() {
+  if (stopSelection || !panel || panel.isDestroyed() || !panel.isVisible() || panel.isMinimized() ||
+    (isMac && app.isHidden())) return;
+  let reconnecting = selection.status !== 'waiting';
+  stopSelection = startSelection(next => {
+    clearTimeout(reconnectTimer);
+    if (reconnecting && next.status === 'waiting' && !next.playing) {
+      // Allow the sources to send their first snapshot before discarding the visible card.
+      reconnectTimer = setTimeout(() => publishSelection(next), 1500);
+    } else {
+      publishSelection(next);
+    }
+    reconnecting = false;
+  }, { useTosu: app.commandLine.hasSwitch('tosu') });
+}
+
+function suspendSelection() {
+  clearTimeout(reconnectTimer);
+  if (!stopSelection) return;
+  stopSelection();
+  stopSelection = null;
+  if (!panel || panel.isDestroyed() || panel.webContents.isDestroyed()) return;
+  cancelRework(panel.webContents);
+  panel.webContents.send('selection-changed', paused);
+}
+
+function cancelRework(contents, token) {
+  const request = reworkRequests.get(contents);
+  if (!request || (token !== undefined && token !== request.token)) return;
+  reworkRequests.delete(contents);
+  request.controller.abort();
+}
 
 function placeOnDisplay(display) {
   const area = display.workArea;
@@ -49,12 +92,14 @@ function showPanel() {
     if (screen.getDisplayMatching(panel.getBounds()).id !== target.id) placeOnDisplay(target);
   }
   panel.show();
+  resumeSelection();
   if (!isWayland) panel.setAlwaysOnTop(true, windowLevel);
   panel.focus();
   panel.webContents.send('show-search');
 }
 
 function hidePanel() {
+  suspendSelection();
   if (isMac) app.hide();
   else if (isWayland) panel.hide();
   else panel.minimize();
@@ -94,7 +139,12 @@ function createPanel() {
     // Joining ordinary Spaces keeps the panel reachable from the Dock.
     panel.setVisibleOnAllWorkspaces(true);
   }
+  panel.on('show', resumeSelection);
+  panel.on('hide', suspendSelection);
+  panel.on('minimize', suspendSelection);
+  panel.on('closed', suspendSelection);
   panel.on('restore', () => {
+    resumeSelection();
     // A window manager can finish its restore animation after Electron reports it.
     setTimeout(() => {
       if (!isWayland && panel && !panel.isDestroyed() && panel.isVisible() && !panel.isMinimized()) {
@@ -105,6 +155,9 @@ function createPanel() {
   if (!isWayland) placeOnDisplay(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()));
   panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   panel.webContents.on('will-navigate', event => event.preventDefault());
+  const contents = panel.webContents;
+  contents.on('render-process-gone', () => cancelRework(contents));
+  contents.once('destroyed', () => cancelRework(contents));
   panel.once('ready-to-show', showPanel);
   panel.loadFile(path.join(__dirname, 'ui', 'index.html'));
 }
@@ -129,10 +182,29 @@ function bindPanel() {
   }
   ipcMain.handle('get-last', () => lastSearch);
   ipcMain.handle('get-selected-player', () => selectedPlayer);
-  ipcMain.handle('get-selection', () => selection);
+  ipcMain.handle('get-selection', () => stopSelection ? selection : paused);
   ipcMain.handle('beatmap', (_event, input, rate) => lookupBeatmap(input, net.fetch, rate));
-  ipcMain.handle('rework', (_event, input, rate, options) => lookupRework(input, rate, net.fetch, options));
+  ipcMain.handle('rework', async ({ sender }, input, rate, options, token) => {
+    if (!panel || panel.isDestroyed() || sender !== panel.webContents ||
+      !panel.isVisible() || panel.isMinimized() || (isMac && app.isHidden()) || selection.playing === true) return null;
+    cancelRework(sender);
+    const request = { token, controller: new AbortController() };
+    reworkRequests.set(sender, request);
+    try {
+      return await lookupRework(input, rate, net.fetch, options, undefined, request.controller.signal);
+    } catch (error) {
+      if (request.controller.signal.aborted) return null;
+      throw error;
+    } finally {
+      if (reworkRequests.get(sender) === request) reworkRequests.delete(sender);
+    }
+  });
+  ipcMain.on('cancel-rework', ({ sender }, token) => {
+    if (Number.isSafeInteger(token)) cancelRework(sender, token);
+  });
   ipcMain.handle('open-project', () => shell.openExternal('https://github.com/linglin520/mania-tracker-overlay'));
+  ipcMain.handle('check-for-updates', () => checkForUpdates(version, net.fetch));
+  ipcMain.handle('open-latest-release', () => shell.openExternal(latestReleasePage));
   ipcMain.handle('map-scores', (_event, input, userId) => getMapScores(input, userId, net.fetch));
   ipcMain.handle('recommend-maps', (_event, input) => drawSimilarMaps(input, net.fetch));
   ipcMain.handle('launch-lazer', () => launchLazer(panel));
@@ -179,10 +251,6 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showPanel);
   app.whenReady().then(() => {
     bindPanel();
-    stopSelection = startSelection(next => {
-      selection = next;
-      if (panel && !panel.isDestroyed()) panel.webContents.send('selection-changed', next);
-    });
     createPanel();
     if (isMac) {
       Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -209,7 +277,7 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.on('will-quit', () => {
-    if (stopSelection) stopSelection();
+    suspendSelection();
     globalShortcut.unregisterAll();
   });
   app.on('window-all-closed', () => {

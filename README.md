@@ -33,7 +33,7 @@ X11 支持置顶和全局快捷键。在 Wayland 下，置顶和窗口位置由�
 
 **osu!lazer（Linux、Mac 和 Windows）**。如果游戏已经打开，先正常退出。打开浮层，在「当前谱面」点「启动 osu!lazer」。这个入口只为本次启动设置 `OSU_WEBSOCKET_SERVER=1`，用来启用游戏自带的本地选谱接口。Linux 上可选择官方 `osu.AppImage`，并在文件属性里赋予它执行权限。进入 mania 选歌界面，再切换到另一个难度，面板会跟着更新。请使用支持选谱消息的新版 lazer，本项目使用官方 2026.1117.0-lazer 验证。平时也可以用同样的环境变量自行启动游戏。[osu!lazer 桌面端实现](https://github.com/ppy/osu/tree/2026.1117.0-lazer/osu.Desktop/IPC)
 
-**osu!stable（Windows）**。运行 osu!stable 和 [tosu](https://github.com/tosuapp/tosu)，保留 tosu 的默认本机端口 `24050`。在 mania 选歌界面切换难度即可。浮层读取 tosu 的本地数据接口。
+**osu!stable（Windows）**。正常打开游戏和浮层，在 mania 选歌界面切换难度。浮层内置的只读选谱器会显示「跟随 osu!stable」和当前难度 ID，默认不使用 tosu。请让游戏和浮层都以普通用户身份运行。如果更新游戏后暂时无法识别，可以在「当前谱面」粘贴具体难度链接。已经使用 tosu 的玩家也可以退出浮层，再用 `ManiaTrackerOverlay.exe --tosu` 启动以允许回退到本机端口 24050。
 
 **手动查谱。** 可以直接输入难度 ID，例如 `5280625`，也可以粘贴 [带具体难度的 osu! 链接](https://osu.ppy.sh/beatmapsets/2425833#mania/5280625)。同一首歌的各个难度有各自的 ID。手查时面板会停在这张谱，恢复跟随后会回到游戏当前的选择。
 
@@ -56,6 +56,12 @@ X11 支持置顶和全局快捷键。在 Wayland 下，置顶和窗口位置由�
 浮层综合使用 Mania Tracker 的已发布数据和从 osu! 下载的公开 `.osu` 文件。本机星级计算支持 1K 至 10K，内置参考段位表覆盖 4K、6K 和 7K。未上传的本地图缺少线上难度 ID，面板会提示重新选谱。交互和结果卡参考 NoneBot 的 `/rework` 命令。[NoneBot 参数与结果卡](https://github.com/LeoBlackMT/nonebot-plugin-osumania-toolkit/tree/68c35697046ccc7f69bc09d84473d022d1bc27a6) · [本地分析器来源](https://github.com/LeoBlackMT/osumania_map_analyser/tree/67ac6a8ee64a79e854274365e323be8cd9291874)
 
 <img src="docs/rework.png" width="320" alt="Rework 页随游戏选谱，对比原速 osu! 8.59 星和 Rework 7.69 星">
+
+Rework 徽章按重算星数分色，例如 0.00★ 使用浅蓝、6.89★ 使用紫色，缺少数据时显示灰色「—」。
+
+## 游玩时的性能
+
+进入打歌后，浮层暂停自动查图和本地 Rework 分析，返回选歌后显示最新难度。按 Esc 收起面板会断开选谱连接并取消进行中的本地计算。连续切图或改倍率时，只保留最新的请求。本地计算最多使用一个工作线程，谱面文本缓存按每个字符编码单元两字节计算，上限为 6 MiB。
 
 ## 看这张谱的成绩，或找下一首
 
@@ -89,13 +95,13 @@ X11 支持置顶和全局快捷键。在 Wayland 下，置顶和窗口位置由�
 
 ## 数据来源
 
-开启跟随后，浮层从本机的游戏或 tosu 读取选中的难度 ID，使用这个 ID 向 Mania Tracker 查询谱面资料，并从 osu! 图片服务载入封面。查询玩家会分别载入概况和技能。结果使用站点快照，刚打完的成绩可能要等站点更新才会出现。上次查询成功的玩家名，以及你手动选来查看成绩的玩家 ID 和名字，会保存在本机。
+开启跟随后，浮层从本机游戏读取选中的难度 ID，使用这个 ID 向 Mania Tracker 查询谱面资料，并从 osu! 图片服务载入封面。查询玩家会分别载入概况和技能。结果使用站点快照，刚打完的成绩可能要等站点更新才会出现。上次查询成功的玩家名，以及你手动选来查看成绩的玩家 ID 和名字，会保存在本机。
 
 [Mania Tracker](https://mania-tracker.com/) · [玩家资料示例](https://mania-tracker.com/player/linknm) · [站点源码](https://github.com/aleju03/mania-hub)
 
 这是独立的第三方工具。项目代码使用 [MIT 许可证](LICENSE)。界面内置的 Nunito 字体遵循 [SIL Open Font License](docs/Nunito-OFL.txt)，打包的 Electron 和 Chromium 随附各自的许可文件。
 
-从窗口的「关于」入口可以查看当前版本、项目介绍、数据和估算声明，并打开本项目的 GitHub 仓库。
+在「关于」点「检查更新」可查看有没有新版本。有新版时点「前往下载」，默认浏览器会打开 GitHub Releases。下载对应平台的包，退出旧版后解压使用。
 
 谱面评级、键型占比和估段的呈现沿用 Mania Tracker 的公开规则。谱面封面由 osu! 提供，权利归原作者。[Mania Tracker 显示规则源码](https://github.com/aleju03/mania-hub/blob/c3d58b07d6cadf73d96c3673e78456b09c3b0424/src/components/maps/SearchCard.tsx#L283) · [上游 MIT 许可](docs/Mania-Tracker-MIT.txt)
 

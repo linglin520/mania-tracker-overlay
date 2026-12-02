@@ -2,6 +2,7 @@
 
 const { parseBeatmapId, getMapCatalogEntry, getMapChartAnalysis } = require('./map-stats.cjs');
 const { normalizeReworkOptions, getEffectiveOd } = require('./rework-calc/options.cjs');
+const { calculateRework: calculateFromFile, withAbort } = require('./rework-calc/index.cjs');
 
 const fieldsByRate = new Map([
   [0.75, ['starsHt', 'sunnyHt']],
@@ -60,28 +61,28 @@ async function trackerAnalysis(id, rate, transport) {
   return analysis?.beatmapId === id && (rate === 1 || analysis.rate === rate) ? analysis : null;
 }
 
-function calculateFromFile(id, rate, transport, options) {
-  return require('./rework-calc/index.cjs').calculateRework(id, rate, transport, options);
-}
-
-async function calculateMap(id, rate, transport, options, calculate) {
-  const file = await calculate(id, rate, transport, options);
+async function calculateMap(id, rate, transport, options, calculate, signal) {
+  const file = await calculate(id, rate, transport, options, signal);
   if (file?.id !== id || file.rate !== rate || !Number.isFinite(file.sunnyStars) || file.sunnyStars < 0) {
     throw new Error('未能从所选难度计算出有效星级。');
   }
   return file;
 }
 
-async function lookupRework(input, rate = 1, transport = globalThis.fetch, options = {}, calculate = calculateFromFile) {
+async function lookupRework(input, rate = 1, transport = globalThis.fetch, options = {}, calculate = calculateFromFile, signal) {
   const id = parseBeatmapId(input);
   const settings = normalizeReworkOptions(rate, options);
+  signal?.throwIfAborted();
   const { od, conversion } = settings;
   const modified = od !== null || conversion !== null;
-  const [catalogResult, analysisResult, fileResult] = await Promise.allSettled([
+  const work = Promise.allSettled([
     getMapCatalogEntry(id, transport),
     modified ? null : trackerAnalysis(id, rate, transport),
-    calculateMap(id, rate, transport, settings, calculate),
+    calculateMap(id, rate, transport, settings, calculate, signal),
   ]);
+  // Tracker requests can be shared with a different tab's map lookup.
+  const [catalogResult, analysisResult, fileResult] = await withAbort(work, signal);
+  signal?.throwIfAborted();
   const entry = catalogResult.value;
   const analysis = analysisResult.value;
   const detail = analysis?.status === 'ready' ? analysis : null;
