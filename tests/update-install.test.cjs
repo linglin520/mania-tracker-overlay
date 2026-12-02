@@ -121,6 +121,55 @@ test('Windows rejects a junction as the final portable directory before resolvin
   assert.ok(fs.existsSync(executable));
 });
 
+test('the Windows launch bootstrap hands off to a worker that can outlive the Node process', { ...windows, timeout: 40_000 }, async t => {
+  const stage = temp(t);
+  const token = 'b'.repeat(64);
+  const config = path.join(stage, 'plan.json');
+  fs.writeFileSync(config, JSON.stringify({ token }));
+  fs.writeFileSync(path.join(stage, 'install.ps1'), `
+    $stage = [IO.Path]::GetDirectoryName($env:MANIA_OVERLAY_UPDATE_PLAN)
+    [IO.File]::WriteAllText([IO.Path]::Combine($stage, 'ready'), '${token}')
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    while (![IO.File]::Exists([IO.Path]::Combine($stage, 'caller-exited'))) {
+      if ([DateTime]::UtcNow -ge $deadline) { exit 2 }
+      Start-Sleep -Milliseconds 50
+    }
+    [IO.File]::WriteAllText([IO.Path]::Combine($stage, 'completed'), '1')
+  `);
+  const driver = path.join(stage, 'start.cjs');
+  fs.writeFileSync(driver, `
+    const fs = require('node:fs');
+    const { spawn } = require('node:child_process');
+    const config = ${JSON.stringify(config)};
+    const ready = ${JSON.stringify(path.join(stage, 'ready'))};
+    const powershell = ${JSON.stringify(powershellPath())};
+    const script = fs.readFileSync(${JSON.stringify(path.resolve(__dirname, '../update-install/launch.ps1'))}, 'utf8');
+    const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+      env: { ...process.env, MANIA_OVERLAY_UPDATE_PLAN: config, MANIA_OVERLAY_UPDATE_POWERSHELL: powershell },
+      stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+    });
+    child.stdout.resume();
+    child.stderr.pipe(process.stderr);
+    child.on('error', error => { console.error(error); process.exit(2); });
+    child.on('exit', code => { if (code) process.exit(code); });
+    setInterval(() => {
+      if (fs.existsSync(ready) && fs.readFileSync(ready, 'utf8') === ${JSON.stringify(token)}) process.exit(0);
+    }, 40);
+    setTimeout(() => process.exit(3), 32000);
+  `);
+  const caller = fork(driver, { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+  let error = '';
+  caller.stderr.on('data', chunk => { error = (error + chunk).slice(0, 4096); });
+  const code = await new Promise(resolve => caller.once('close', resolve));
+  assert.equal(code, 0, error);
+  assert.equal(fs.readFileSync(path.join(stage, 'launcher.started'), 'utf8'), '1');
+  assert.equal(fs.readFileSync(path.join(stage, 'helper.started'), 'utf8'), '1');
+  fs.writeFileSync(path.join(stage, 'caller-exited'), '1');
+  const complete = path.join(stage, 'completed');
+  for (let i = 0; i < 80 && !fs.existsSync(complete); i++) await delay(50);
+  assert.equal(fs.readFileSync(complete, 'utf8'), '1');
+});
+
 test('a validated portable install rejects profiles, extras, other locations and mismatched versions', linux, async t => {
   const base = temp(t);
   const archive = makeTar(base);
@@ -166,6 +215,7 @@ test('an early helper failure preserves bounded stderr and the transaction log b
   const execPath = portable(target, '1.0.0');
   const staged = await prepareInstall({ archive: makeTar(base), version: '2.0.0', execPath });
   fs.writeFileSync(execPath, `#!/bin/sh
+printf '%s\n' 'native stdout: startup details'
 printf 'native stderr: %s\n' 'startup failed' >&2
 printf '%s' '${'x'.repeat(4100)}' >&2
 printf '%s\n' 'failed at the readiness check' > "\${MANIA_OVERLAY_UPDATE_PLAN%/*}/failure.log"
@@ -176,6 +226,7 @@ exit 23
     assert.match(error.cause.message, /Helper exited \(23\)/);
     assert.match(error.cause.message, /failed at the readiness check/);
     assert.match(error.cause.message, /native stderr: startup failed/);
+    assert.match(error.cause.message, /native stdout: startup details/);
     assert.doesNotMatch(error.cause.message, /x{4096}/);
     assert.equal(error.requiresDownload, true);
     return true;

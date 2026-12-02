@@ -274,6 +274,16 @@ async function readHelperFailure(stage) {
   } finally { await file.close().catch(() => {}); }
 }
 
+function captureDiagnostic(stream) {
+  const buffer = Buffer.alloc(diagnosticLimit);
+  let written = 0;
+  stream.on('data', chunk => {
+    written += chunk.copy(buffer, written, 0, Math.min(chunk.length, buffer.length - written));
+  });
+  stream.on('error', () => {});
+  return () => buffer.toString('utf8', 0, written).trim();
+}
+
 async function beginInstall(prepared) {
   const state = installations.get(prepared);
   if (state?.status !== 'prepared') {
@@ -292,17 +302,16 @@ async function beginInstall(prepared) {
     await fs.copyFile(path.join(__dirname, path.basename(helper)), helper);
     if (!windows) await fs.copyFile(path.join(__dirname, 'files.cjs'), path.join(plan.stage, 'files.cjs'));
     const env = { ...process.env, MANIA_OVERLAY_UPDATE_PLAN: config };
+    if (windows) env.MANIA_OVERLAY_UPDATE_POWERSHELL = powershellPath();
     if (!windows) env.ELECTRON_RUN_AS_NODE = '1';
-    child = spawn(windows ? powershellPath() : plan.executable, windows ?
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper] : [helper], {
-      cwd: windows ? path.dirname(plan.target) : plan.stage, env, stdio: ['ignore', 'ignore', 'pipe'], detached: true, windowsHide: true,
+    const args = windows ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+      await fs.readFile(path.join(__dirname, 'launch.ps1'), 'utf8')] : [helper];
+    child = spawn(windows ? env.MANIA_OVERLAY_UPDATE_POWERSHELL : plan.executable, args, {
+      cwd: windows ? path.dirname(plan.target) : plan.stage, env,
+      stdio: ['ignore', 'pipe', 'pipe'], detached: !windows, windowsHide: true,
     });
-    const stderr = Buffer.alloc(diagnosticLimit);
-    let stderrLength = 0;
-    child.stderr.on('data', chunk => {
-      stderrLength += chunk.copy(stderr, stderrLength, 0, Math.min(chunk.length, stderr.length - stderrLength));
-    });
-    child.stderr.on('error', () => {});
+    const stdout = captureDiagnostic(child.stdout);
+    const stderr = captureDiagnostic(child.stderr);
     let exited = false;
     let exitDetail = '';
     let spawnError;
@@ -317,8 +326,8 @@ async function beginInstall(prepared) {
     });
     const closed = new Promise(resolve => child.once('close', resolve));
     child.unref();
-    const deadline = Date.now() + 12_000;
-    while (Date.now() < deadline && !exited) {
+    const deadline = Date.now() + (windows ? 32_000 : 12_000);
+    while (Date.now() < deadline) {
       try {
         if (await fs.readFile(path.join(plan.stage, 'ready'), 'utf8') === plan.token) {
           await fs.writeFile(path.join(plan.stage, 'go'), plan.token, { flag: 'wx', mode: 0o600 });
@@ -326,12 +335,14 @@ async function beginInstall(prepared) {
           return;
         }
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (exited) break;
       await delay(70);
     }
     if (exited) await Promise.race([closed, delay(200)]);
     const failure = await readHelperFailure(plan.stage);
-    const errorOutput = stderr.toString('utf8', 0, stderrLength).trim();
-    const detail = [exitDetail || 'Helper did not become ready before the deadline.', failure, errorOutput]
+    const markers = windows ? await Promise.all(['launcher', 'helper'].map(async name =>
+      name + (await fs.stat(path.join(plan.stage, name + '.started')).then(() => true, () => false) ? ' entered' : ' did not enter'))) : [];
+    const detail = [exitDetail || 'Helper did not become ready before the deadline.', ...markers, failure, stderr(), stdout()]
       .filter(Boolean).join('\n').replaceAll(plan.token, '[token omitted]');
     throw manual('无法启动独立的更新程序，当前安装已保留。', { cause: new Error(detail, { cause: spawnError }) });
   } catch (error) {
@@ -341,6 +352,7 @@ async function beginInstall(prepared) {
     throw error;
   } finally {
     child?.stderr?.destroy();
+    child?.stdout?.destroy();
   }
 }
 
