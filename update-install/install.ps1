@@ -1,0 +1,144 @@
+$ErrorActionPreference = 'Stop'
+$plan = [IO.File]::ReadAllText($env:MANIA_OVERLAY_UPDATE_PLAN) | ConvertFrom-Json
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$old = $null
+$instance = $null
+$previousMoved = $false
+$replacementMoved = $false
+$authorized = $false
+$failed = $false
+
+function Path-InStage([string] $name) {
+  return [IO.Path]::Combine($plan.stage, $name)
+}
+
+function Write-Failure([string] $message) {
+  try { [IO.File]::AppendAllText((Path-InStage 'failure.log'), $message + "`n", $utf8) } catch { }
+}
+
+function Has-Token([string] $name) {
+  $file = Path-InStage $name
+  return [IO.File]::Exists($file) -and [IO.File]::ReadAllText($file) -ceq $plan.token
+}
+
+function Read-Tree([IO.DirectoryInfo] $directory, [string] $prefix, [hashtable] $entries) {
+  if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unsafe installation directory.' }
+  foreach ($item in $directory.GetFileSystemInfos()) {
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entries.Count -ge 4096) {
+      throw 'The installation contains an unsupported filesystem entry.'
+    }
+    $name = ($prefix + $item.Name).Normalize().ToLowerInvariant()
+    if ($item -is [IO.DirectoryInfo]) {
+      $entries.Add($name, 'directory')
+      Read-Tree $item ($name + '/') $entries
+    } else {
+      $entries.Add($name, 'file')
+    }
+  }
+}
+
+function Verify-Target([string] $directory) {
+  $observed = @{}
+  Read-Tree (New-Object IO.DirectoryInfo($directory)) '' $observed
+  if ($observed.Count -ne $plan.installedPaths.Count) { throw 'The installation files changed after preparation.' }
+  foreach ($entry in $plan.installedPaths) {
+    if ($observed[$entry[0]] -cne $entry[1]) { throw 'The installation files changed after preparation.' }
+  }
+}
+
+function Move-Directory([string] $source, [string] $destination) {
+  $deadline = [DateTime]::UtcNow.AddSeconds(6)
+  while ($true) {
+    try { [IO.Directory]::Move($source, $destination); return }
+    catch [IO.IOException] {
+      if ([DateTime]::UtcNow -ge $deadline -or [IO.Directory]::Exists($destination)) { throw }
+      Start-Sleep -Milliseconds 150
+    }
+  }
+}
+
+# Encode argument boundaries using the Windows C runtime quoting rules.
+function Quote-Argument([string] $argument) {
+  $quoted = [regex]::Replace($argument, '(\\*)"', '$1$1\"')
+  $quoted = [regex]::Replace($quoted, '\\+$', '$0$0')
+  return '"' + $quoted + '"'
+}
+
+function Start-Overlay([bool] $health) {
+  $info = New-Object System.Diagnostics.ProcessStartInfo
+  $info.FileName = $plan.executable
+  $info.WorkingDirectory = $plan.target
+  $info.UseShellExecute = $false
+  $info.Arguments = ($plan.args | ForEach-Object { Quote-Argument $_ }) -join ' '
+  foreach ($name in @('ELECTRON_RUN_AS_NODE', 'MANIA_OVERLAY_UPDATE_PLAN', 'MANIA_OVERLAY_UPDATE_ACK', 'MANIA_OVERLAY_UPDATE_TOKEN', 'MANIA_OVERLAY_UPDATE_RESTORED')) {
+    [void] $info.EnvironmentVariables.Remove($name)
+  }
+  if ($health) {
+    $info.EnvironmentVariables['MANIA_OVERLAY_UPDATE_ACK'] = Path-InStage 'health'
+    $info.EnvironmentVariables['MANIA_OVERLAY_UPDATE_TOKEN'] = $plan.token
+  } else { $info.EnvironmentVariables['MANIA_OVERLAY_UPDATE_RESTORED'] = '1' }
+  $child = [System.Diagnostics.Process]::Start($info)
+  # Hold the process handle until completion so this ID cannot refer to a different process.
+  [void] $child.Handle
+  return $child
+}
+
+try {
+  Set-Location -LiteralPath ([IO.Path]::GetDirectoryName($plan.target))
+  $old = [System.Diagnostics.Process]::GetProcessById($plan.oldPid)
+  [void] $old.Handle
+  if ($old.HasExited -or $old.MainModule.FileName -ine $plan.executable) { throw 'The original process already exited.' }
+  Verify-Target $plan.target
+  [IO.File]::WriteAllText((Path-InStage 'helper.pid'), [string] $PID, $utf8)
+  [IO.File]::WriteAllText((Path-InStage 'ready'), $plan.token, $utf8)
+  $deadline = [DateTime]::UtcNow.AddSeconds(15)
+  while (!(Has-Token 'go')) {
+    if ([DateTime]::UtcNow -ge $deadline) { throw 'Installation was not authorized.' }
+    Start-Sleep -Milliseconds 120
+  }
+  $authorized = $true
+  if (!$old.WaitForExit(60000)) { throw 'The original process did not exit.' }
+  Verify-Target $plan.target
+  Move-Directory $plan.target (Path-InStage 'backup')
+  $previousMoved = $true
+  Verify-Target (Path-InStage 'backup')
+  Move-Directory $plan.candidate $plan.target
+  $replacementMoved = $true
+  $instance = Start-Overlay $true
+  $deadline = [DateTime]::UtcNow.AddSeconds(40)
+  while (!(Has-Token 'health')) {
+    if ($instance.HasExited -and !(Has-Token 'health')) { throw 'The replacement exited before confirming startup.' }
+    if ([DateTime]::UtcNow -ge $deadline) { throw 'The replacement did not confirm startup.' }
+    Start-Sleep -Milliseconds 120
+  }
+} catch {
+  $failed = $true
+  Write-Failure $_.Exception.Message
+  try {
+    if ($instance -and !$instance.HasExited) {
+      $instance.Kill()
+      if (!$instance.WaitForExit(6000)) { throw 'The replacement is still running. The original remains in backup.' }
+    }
+    if ($replacementMoved) { Move-Directory $plan.target (Path-InStage 'rejected') }
+    if ($previousMoved) {
+      Move-Directory (Path-InStage 'backup') $plan.target
+      $previousMoved = $false
+    }
+    if ($authorized -and $old -and $old.HasExited) {
+      $restored = Start-Overlay $false
+      $restored.Dispose()
+    }
+  } catch { Write-Failure $_.Exception.Message }
+} finally {
+  if ($old) { $old.Dispose() }
+  if ($instance) { $instance.Dispose() }
+  if ($authorized -and !$failed) {
+    Remove-Item -LiteralPath $plan.stage -Recurse -Force -ErrorAction SilentlyContinue
+  } elseif ($authorized -and !$previousMoved) {
+    Remove-Item -LiteralPath (Path-InStage 'extracted'), (Path-InStage 'rejected') -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  if ($authorized -and (!$failed -or !$previousMoved)) {
+    Remove-Item -LiteralPath ([IO.Path]::Combine($plan.lock, 'owner.json')) -Force -ErrorAction SilentlyContinue
+    try { [IO.Directory]::Delete($plan.lock) } catch { Write-Failure $_.Exception.Message }
+  }
+}

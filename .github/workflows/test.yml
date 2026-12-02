@@ -47,6 +47,8 @@ jobs:
           } finally {
             if (!$appProcess.HasExited) { $appProcess.Kill($true) }
           }
+      - name: Verify Windows in-app update and rollback
+        run: node scripts/smoke-update-package.cjs
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'
         with:
@@ -77,6 +79,8 @@ jobs:
       - name: Launch the extracted Linux application and toggle its window
         run: |
           xvfb-run -a bash -ec 'openbox >"$RUNNER_TEMP/mania-openbox.log" 2>&1 & bash scripts/smoke-linux-package.sh'
+      - name: Verify Linux in-app update and rollback
+        run: xvfb-run -a node scripts/smoke-update-package.cjs
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'
         with:
@@ -111,6 +115,8 @@ jobs:
       - run: npm run package:mac
       - name: Verify and launch the extracted Mac app
         run: bash scripts/smoke-mac-package.sh "${{ matrix.arch }}"
+      - name: Verify macOS in-app update and rollback
+        run: node scripts/smoke-update-package.cjs
       - name: Check a live Mania Tracker lookup
         if: github.event_name == 'workflow_dispatch'
         continue-on-error: true

@@ -77,7 +77,7 @@ async function waitFor(check, message, timeout = 15_000) {
 async function run() {
   const { app, BrowserWindow, globalShortcut, session, shell } = require('electron');
   const live = process.argv.includes('--live');
-  const updates = live ? null : { requests: [], opened: [] };
+  const updates = live ? null : { requests: [], opened: [], downloads: [], preparations: [], installs: [], cleaned: [] };
   let feed;
   try {
     feed = await startFeed();
@@ -85,6 +85,28 @@ async function run() {
     mock.method(require('../lazer-selection.cjs'), 'startLazerSelection', feed.start);
     if (process.platform === 'win32') mock.method(require('../stable-selection.cjs'), 'startStableSelection', () => () => {});
     if (updates) {
+      mock.getter(app, 'isPackaged', () => true);
+      mock.method(require('../updates.cjs'), 'downloadUpdate', async (asset, _destination, _transport, progress, signal) => {
+        const { promise, resolve, reject } = Promise.withResolvers();
+        signal.throwIfAborted();
+        const abort = () => reject(signal.reason);
+        signal.addEventListener('abort', abort, { once: true });
+        updates.downloads.push({ asset, progress, signal, resolve, reject });
+        try { return await promise; }
+        finally { signal.removeEventListener('abort', abort); }
+      });
+      const installer = require('../update-install/index.cjs');
+      mock.method(installer, 'prepareInstall', options => {
+        const { promise, resolve } = Promise.withResolvers();
+        updates.preparations.push({ options, resolve });
+        return promise;
+      });
+      mock.method(installer, 'beginInstall', prepared => {
+        const { promise, reject } = Promise.withResolvers();
+        updates.installs.push({ prepared, reject });
+        return promise;
+      });
+      mock.method(installer, 'cleanupInstall', async prepared => { updates.cleaned.push(prepared); });
       mock.method(shell, 'openExternal', async url => {
         updates.opened.push(url);
         if (updates.opened.length === 1) throw new Error('Browser unavailable');

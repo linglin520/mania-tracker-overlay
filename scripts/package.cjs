@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const manifest = require('../package.json');
+const { writeInstallInventory } = require('./write-install-inventory.cjs');
 const { buildStableReader } = require('./build-stable.cjs');
 
 const project = path.resolve(__dirname, '..');
@@ -50,6 +51,7 @@ try {
   fs.copyFileSync(path.join(project, 'stable', 'ORIGIN.md'), path.join(bundle, 'docs', 'osu-stable-reader.md'));
   fs.copyFileSync(path.join(project, 'stable', 'LICENSE.rtosu.txt'), path.join(bundle, 'docs', 'LICENSE.rtosu.txt'));
 
+  writeInstallInventory(bundle);
   const zip = path.join(outputTemp, filename);
   if (process.platform === 'win32') {
     const compress = [

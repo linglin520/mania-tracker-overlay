@@ -260,40 +260,133 @@ async function exerciseAbout({ js, until, click, win, updates, waitFor }) {
   const { version } = require('../package.json');
   assert.ok((await js("document.querySelector('#about-version').textContent")).includes(version));
   if (updates) {
+    const about = name => `document.querySelector('#about-${name}')`;
     const status = "document.querySelector('#about-update-status').textContent";
-    const pending = "document.querySelector('#about-check-update').getAttribute('aria-disabled') === 'true'";
-    const hidden = "document.querySelector('#about-download-update').hidden";
-    const release = tag_name => Response.json({ tag_name, draft: false, prerelease: false, html_url: 'https://example.invalid/' });
+    const checkButton = about('check-update');
+    const downloadButton = about('download-update');
+    const cancelButton = about('cancel-update');
+    const installButton = about('install-update');
+    const manualButton = about('open-release');
+    const autoInstall = about('auto-install');
+    const progress = about('update-progress');
+    const transfer = about('update-transfer');
+    const disabled = button => `${button}.getAttribute('aria-disabled') === 'true'`;
+    const release = (tag, assets = []) => Response.json({ tag_name: tag, draft: false, prerelease: false, assets });
     const check = async response => {
       const index = updates.requests.length;
       await click('about-check-update');
-      await until(`${pending} && ${status}.includes('正在检查') && ${hidden}`, 'update check pending');
+      await until(`${disabled(checkButton)} && ${status}.includes('正在检查') && ${downloadButton}.hidden`, 'update check pending');
       await click('about-check-update');
       const resolve = await waitFor(() => updates.requests[index], 'request to GitHub');
       resolve(response);
-      await until(`!(${pending})`, 'update check completes');
+      await until(`!(${disabled(checkButton)})`, 'update check completes');
       assert.equal(updates.requests.length, index + 1, 'Only one update check runs at a time');
     };
     assert.equal(updates.requests.length, 0, 'Updates are only checked on demand');
-    assert.equal(await js(hidden), true);
+    assert.equal(await js(`${downloadButton}.hidden`), true);
     await check(Response.error());
     assert.match(await js(status), /检查网络后重试/);
-    assert.equal(await js("document.querySelector('#about-check-update').textContent"), '重试检查');
-    assert.equal(await js(hidden), true);
+    assert.equal(await js(`${checkButton}.textContent`), '重试检查');
+    assert.equal(await js(`${downloadButton}.hidden`), true);
     await check(release('v' + version));
     assert.match(await js(status), /无需更新/);
-    assert.equal(await js(hidden), true);
+    assert.equal(await js(`${downloadButton}.hidden`), true);
     const nextVersion = `${BigInt(version.split('.')[0]) + 1n}.0.0`;
     await check(release('v' + nextVersion));
-    assert.equal(await js(status), `发现新版本 ${nextVersion}。`);
-    assert.equal(await js(hidden), false);
+    assert.equal(await js(status), `发现新版本 ${nextVersion}。请在 GitHub 手动下载。`);
+    assert.equal(await js(`${downloadButton}.hidden && !${manualButton}.hidden`), true);
     assert.deepEqual(updates.opened, []);
-    await click('about-download-update');
+    await click('about-open-release');
     await until(`${status}.includes('无法打开默认浏览器')`, 'browser launch failure');
-    await click('about-download-update');
+    await click('about-open-release');
     await until(`${status}.includes('已在默认浏览器中打开')`, 'opens download in default browser');
-    const downloadPage = 'https://github.com/linglin520/mania-tracker-overlay/releases/latest';
+    const releases = 'https://github.com/linglin520/mania-tracker-overlay/releases';
+    const downloadPage = releases + '/latest';
     assert.deepEqual(updates.opened, [downloadPage, downloadPage]);
+
+    const assets = {
+      'win32/x64': 'Mania-Tracker-Overlay-Windows-x64.zip',
+      'linux/x64': 'Mania-Tracker-Overlay-Linux-x64.tar.gz',
+      'darwin/x64': 'Mania-Tracker-Overlay-macOS-x64.zip',
+      'darwin/arm64': 'Mania-Tracker-Overlay-macOS-arm64.zip',
+    };
+    const name = assets[process.platform + '/' + process.arch];
+    if (name) {
+      const size = 1000;
+      const asset = {
+        name, state: 'uploaded', size, digest: 'sha256:' + 'a'.repeat(64),
+        browser_download_url: releases + '/download/v' + nextVersion + '/' + name,
+      };
+      await check(release('v' + nextVersion, [asset]));
+      assert.equal(await js(status), `发现新版本 ${nextVersion}。`);
+      assert.equal(await js(`!${downloadButton}.hidden && ${manualButton}.hidden`), true);
+      assert.equal(await js(`${autoInstall}.checked && ${downloadButton}.textContent === '下载并安装'`), true);
+      assert.match(await js(`${about('auto-install-option')}.innerText`), /下载完成后自动重启浮窗/);
+      await click('about-auto-install');
+      assert.equal(await js(`!${autoInstall}.checked && ${downloadButton}.textContent === '仅下载'`), true);
+
+      const startDownload = async () => {
+        const index = updates.downloads.length;
+        await click('about-download-update');
+        const download = await waitFor(() => updates.downloads[index], 'download release asset');
+        assert.equal(download.asset.url, asset.browser_download_url);
+        await until(`!${transfer}.hidden && !${cancelButton}.hidden`, 'download controls shown');
+        return download;
+      };
+      const canceled = await startDownload();
+      canceled.progress(300, size);
+      await until(`${progress}.value === 30 && ${about('update-amount')}.textContent === '30%'`, 'shows streamed download progress');
+      await click('about-close');
+      await click('about-open');
+      assert.equal(await js(`!${transfer}.hidden && ${progress}.value === 30`), true);
+      await click('about-cancel-update');
+      await until(`${transfer}.hidden && !${downloadButton}.hidden && !(${disabled(downloadButton)})`, 'returns to the update after cancellation');
+      assert.equal(canceled.signal.aborted, true);
+      assert.equal(updates.preparations.length, 0);
+
+      const failed = await startDownload();
+      failed.reject(new Error('模拟下载失败。'));
+      await until(`${downloadButton}.textContent === '重试下载' && !(${disabled(downloadButton)}) && !${manualButton}.hidden`, 'download failure can be retried');
+
+      const downloaded = await startDownload();
+      downloaded.progress(size, size);
+      downloaded.resolve();
+      const preparation = await waitFor(() => updates.preparations[0], 'prepare downloaded release');
+      assert.equal(preparation.options.version, nextVersion);
+      await until(`${status}.includes('正在准备') && ${cancelButton}.hidden`, 'shows the update being prepared');
+      const prepared = { fixture: 'prepared release' };
+      preparation.resolve(prepared);
+      await until(`${status}.includes('已准备好') && !${installButton}.hidden && ${installButton}.textContent === '重启并更新'`, 'shows ready update with restart action');
+
+      for (let index = 0; index < 2; index++) {
+        await click('about-install-update');
+        const installation = await waitFor(() => updates.installs[index], 'install the prepared update');
+        assert.equal(installation.prepared, prepared);
+        await until(`${disabled(installButton)} && ${status}.includes('正在重启')`, 'shows update installation in progress');
+        installation.reject(new Error('模拟安装失败。'));
+        await until(`${installButton}.textContent === '重试安装' && !(${disabled(installButton)}) && !${manualButton}.hidden`, 'installation starts again from the prepared update');
+      }
+      assert.equal(updates.downloads.length, 3);
+      assert.equal(updates.preparations.length, 1);
+
+      await check(release('v' + nextVersion, [asset]));
+      assert.deepEqual(updates.cleaned, [prepared], 'Checking again discards the previous prepared update');
+      await click('about-auto-install');
+      assert.equal(await js(`${autoInstall}.checked && ${downloadButton}.textContent === '下载并安装'`), true);
+      const automatic = await startDownload();
+      await click('about-close');
+      automatic.resolve();
+      const autoPreparation = await waitFor(() => updates.preparations[1], 'prepare the automatic update');
+      const autoPrepared = { fixture: 'automatic update' };
+      autoPreparation.resolve(autoPrepared);
+      const autoInstallation = await waitFor(() => updates.installs[2], 'automatic update starts while About is closed');
+      assert.equal(autoInstallation.prepared, autoPrepared);
+      await click('about-open');
+      await until(`${status}.includes('正在重启浮窗')`, 'reopening About shows automatic installation');
+      autoInstallation.reject(new Error('模拟自动安装失败。'));
+      await until(`${installButton}.textContent === '重试安装' && !(${disabled(installButton)})`, 'failed automatic installation can also be retried');
+      assert.deepEqual(updates.opened, [downloadPage, downloadPage], 'Automatic updates stay in the application');
+    }
   }
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });

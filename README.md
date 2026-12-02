@@ -29,6 +29,14 @@ tar -xzf Mania-Tracker-Overlay-Linux-x64.tar.gz
 
 X11 支持置顶和全局快捷键。在 Wayland 下，置顶和窗口位置由桌面环境管理，全局快捷键取决于桌面对快捷键门户的支持和授权。安装桌面入口后若快捷键仍不可用，可从应用菜单重新呼出，或再次运行同一个程序。
 
+## 在浮层内更新
+
+从 v0.2.4 开始，打开「关于 → 检查更新」，发现新版后点「下载并安装」。浮层会下载当前系统和 CPU 对应的 GitHub 发行包，显示进度，核对大小和 SHA-256，准备好后自动重启浮层。想打完这局再更新，可以取消勾选「下载完成后自动重启浮窗」，点「仅下载」，在本次退出浮窗前择时点「重启并更新」。
+
+升级会保留玩家记录和设置。请把 Windows 或 Linux 版放在解压得到的独立 `Mania-Tracker-Overlay` 文件夹内，macOS 版从可写位置运行 `.app`。如果安装目录只读、混有自己的文件或没有匹配的发行包，在「关于」打开 GitHub 下载页即可手动更新。
+
+**v0.2.3 用户首次升级**需要用旧版的「前往下载」安装 v0.2.4。此后的版本可以直接在浮层里升级。[发行下载页](https://github.com/linglin520/mania-tracker-overlay/releases/latest)
+
 ## 跟随游戏选谱
 
 **osu!lazer（Linux、Mac 和 Windows）**。如果游戏已经打开，先正常退出。打开浮层，在「当前谱面」点「启动 osu!lazer」。这个入口只为本次启动设置 `OSU_WEBSOCKET_SERVER=1`，用来启用游戏自带的本地选谱接口。Linux 上可选择官方 `osu.AppImage`，并在文件属性里赋予它执行权限。进入 mania 选歌界面，再切换到另一个难度，面板会跟着更新。请使用支持选谱消息的新版 lazer，本项目使用官方 2026.1117.0-lazer 验证。平时也可以用同样的环境变量自行启动游戏。[osu!lazer 桌面端实现](https://github.com/ppy/osu/tree/2026.1117.0-lazer/osu.Desktop/IPC)
@@ -101,7 +109,6 @@ Rework 徽章按重算星数分色，例如 0.00★ 使用浅蓝、6.89★ 使�
 
 这是独立的第三方工具。项目代码使用 [MIT 许可证](LICENSE)。界面内置的 Nunito 字体遵循 [SIL Open Font License](docs/Nunito-OFL.txt)，打包的 Electron 和 Chromium 随附各自的许可文件。
 
-在「关于」点「检查更新」可查看有没有新版本。有新版时点「前往下载」，默认浏览器会打开 GitHub Releases。下载对应平台的包，退出旧版后解压使用。
 
 谱面评级、键型占比和估段的呈现沿用 Mania Tracker 的公开规则。谱面封面由 osu! 提供，权利归原作者。[Mania Tracker 显示规则源码](https://github.com/aleju03/mania-hub/blob/c3d58b07d6cadf73d96c3673e78456b09c3b0424/src/components/maps/SearchCard.tsx#L283) · [上游 MIT 许可](docs/Mania-Tracker-MIT.txt)
 

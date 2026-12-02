@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const manifest = require('../package.json');
+const { writeInstallInventory } = require('./write-install-inventory.cjs');
 
 const project = path.resolve(__dirname, '..');
 const name = 'Mania-Tracker-Overlay';
@@ -51,6 +52,7 @@ try {
   fs.copyFileSync(path.join(__dirname, 'linux-install-desktop.sh'), path.join(bundle, 'install-desktop.sh'));
   fs.chmodSync(path.join(bundle, 'install-desktop.sh'), 0o755);
 
+  writeInstallInventory(bundle);
   const archive = path.join(outputTemp, filename);
   // Normalise local checkout permissions without adding setuid or any capabilities.
   execFileSync('tar', ['--owner=0', '--group=0', '--numeric-owner', '--mode=u=rwX,go=rX',

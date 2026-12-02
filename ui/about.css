@@ -67,9 +67,20 @@
 }
 .about-update-actions button:hover { background: #63374f; }
 .about-update-actions button[aria-disabled="true"] { opacity: .72; cursor: wait; }
-#about-download-update { background: var(--bright); border-color: var(--bright); color: #351126; }
-#about-download-update:hover { background: #ffc4df; }
+#about-download-update, #about-install-update { background: var(--bright); border-color: var(--bright); color: #351126; }
+#about-download-update:hover, #about-install-update:hover { background: #ffc4df; }
 #about-update-status:not(:empty) { margin-top: 6px; overflow-wrap: anywhere; }
+#about-auto-install-option { margin-top: 3px; min-height: 24px; font-size: 12px; }
+#about-update-transfer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#about-update-progress { flex: 1; min-width: 0; height: 9px; accent-color: var(--bright); }
 #about-project {
   color: var(--bright);
   font-size: 13px;

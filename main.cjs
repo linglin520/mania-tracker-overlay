@@ -8,7 +8,10 @@ const { lookupRework } = require('./rework.cjs');
 const { version } = require('./package.json');
 const { startSelection } = require('./selection.cjs');
 const { launchLazer } = require('./lazer-launch.cjs');
-const { checkForUpdates, latestReleasePage } = require('./updates.cjs');
+const { pathToFileURL } = require('node:url');
+const { checkForUpdates, downloadUpdate, latestReleasePage } = require('./updates.cjs');
+const { createUpdateManager } = require('./update-manager.cjs');
+const { prepareInstall, beginInstall, cleanupInstall, confirmInstalledUpdate } = require('./update-install/index.cjs');
 
 const isMac = process.platform === 'darwin';
 const isLinux = process.platform === 'linux';
@@ -17,6 +20,8 @@ const isWayland = isLinux && (ozonePlatform === 'wayland' ||
   ((!ozonePlatform || ozonePlatform === 'auto') && (process.env.XDG_SESSION_TYPE === 'wayland' ||
     (!process.env.DISPLAY && Boolean(process.env.WAYLAND_DISPLAY)))));
 if (isLinux) app.setDesktopName('io.github.linglin520.ManiaTrackerOverlay.desktop');
+const restoredAfterUpdate = process.env.MANIA_OVERLAY_UPDATE_RESTORED === '1';
+delete process.env.MANIA_OVERLAY_UPDATE_RESTORED;
 const shortcut = isMac ? 'Control+Option+M' : 'Control+Alt+M';
 const windowLevel = isMac ? 'floating' : 'pop-up-menu';
 const reworkRequests = new WeakMap();
@@ -128,7 +133,8 @@ function createPanel() {
     alwaysOnTop: !isWayland,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
-      additionalArguments: ['--mania-overlay-version=' + version, ...(isWayland ? ['--mania-wayland'] : [])],
+      additionalArguments: ['--mania-overlay-version=' + version, ...(isWayland ? ['--mania-wayland'] : []),
+        ...(restoredAfterUpdate ? ['--mania-update-restored'] : [])],
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
@@ -158,8 +164,51 @@ function createPanel() {
   const contents = panel.webContents;
   contents.on('render-process-gone', () => cancelRework(contents));
   contents.once('destroyed', () => cancelRework(contents));
-  panel.once('ready-to-show', showPanel);
+  panel.once('ready-to-show', () => {
+    showPanel();
+    if (!process.env.MANIA_OVERLAY_UPDATE_ACK) return;
+    // Only a running instance that has loaded the packaged UI can accept the update.
+    void panel.webContents.executeJavaScript("document.readyState !== 'loading' && !!document.querySelector('#about-check-update') && typeof window.tracker?.getUpdateState === 'function'")
+      .then(ready => { if (ready) return confirmInstalledUpdate(); }).catch(() => {});
+  });
   panel.loadFile(path.join(__dirname, 'ui', 'index.html'));
+}
+
+function bindUpdates() {
+  const userData = app.getPath('userData');
+  const relaunchArgs = ['--user-data-dir=' + userData];
+  if (app.commandLine.hasSwitch('tosu')) relaunchArgs.push('--tosu');
+  if (isLinux && ozonePlatform) relaunchArgs.push('--ozone-platform=' + ozonePlatform);
+  const updates = createUpdateManager({
+    packaged: app.isPackaged, restored: restoredAfterUpdate,
+    check: () => checkForUpdates(version, net.fetch),
+    download: (asset, archive, progress, signal) => downloadUpdate(asset, archive, undefined, progress, signal),
+    prepare: options => prepareInstall({ ...options, execPath: process.execPath, platform: process.platform, userData, relaunchArgs }),
+    install: beginInstall,
+    cleanup: cleanupInstall,
+    restart: () => app.quit(),
+    notify: state => {
+      if (panel && !panel.isDestroyed() && !panel.webContents.isDestroyed()) panel.webContents.send('update-state', state);
+    }
+  });
+  const panelUrl = pathToFileURL(path.join(__dirname, 'ui', 'index.html')).href;
+  for (const [channel, handler] of Object.entries({
+    'get-update-state': updates.getState, 'check-for-updates': updates.check, 'download-update': updates.download,
+    'cancel-update': updates.cancel, 'install-update': updates.install,
+    'open-latest-release': () => shell.openExternal(latestReleasePage),
+  })) {
+    ipcMain.handle(channel, ({ sender, senderFrame }, autoInstall) => {
+      if (!panel || panel.isDestroyed() || sender !== panel.webContents || !senderFrame ||
+          senderFrame !== sender.mainFrame || senderFrame.url !== panelUrl) throw new Error('更新操作仅可从浮窗内执行。');
+      return channel === 'download-update' ? handler(autoInstall === true) : handler();
+    });
+  }
+  let shutdown;
+  app.on('before-quit', event => {
+    if (!updates.hasLocalWork()) return;
+    event.preventDefault();
+    shutdown ??= updates.dispose().catch(() => {}).finally(() => app.quit());
+  });
 }
 
 function bindPanel() {
@@ -203,8 +252,7 @@ function bindPanel() {
     if (Number.isSafeInteger(token)) cancelRework(sender, token);
   });
   ipcMain.handle('open-project', () => shell.openExternal('https://github.com/linglin520/mania-tracker-overlay'));
-  ipcMain.handle('check-for-updates', () => checkForUpdates(version, net.fetch));
-  ipcMain.handle('open-latest-release', () => shell.openExternal(latestReleasePage));
+  bindUpdates();
   ipcMain.handle('map-scores', (_event, input, userId) => getMapScores(input, userId, net.fetch));
   ipcMain.handle('recommend-maps', (_event, input) => drawSimilarMaps(input, net.fetch));
   ipcMain.handle('launch-lazer', () => launchLazer(panel));

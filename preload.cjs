@@ -14,6 +14,16 @@ contextBridge.exposeInMainWorld('tracker', {
   cancelRework: token => ipcRenderer.send('cancel-rework', token),
   openProject: () => ipcRenderer.invoke('open-project'),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
+  restoredAfterUpdate: process.argv.includes('--mania-update-restored'),
+  getUpdateState: () => ipcRenderer.invoke('get-update-state'),
+  downloadUpdate: autoInstall => ipcRenderer.invoke('download-update', autoInstall === true),
+  cancelUpdate: () => ipcRenderer.invoke('cancel-update'),
+  installUpdate: () => ipcRenderer.invoke('install-update'),
+  onUpdateState: callback => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('update-state', listener);
+    return () => ipcRenderer.removeListener('update-state', listener);
+  },
   openLatestRelease: () => ipcRenderer.invoke('open-latest-release'),
   mapScores: (id, userId = null) => ipcRenderer.invoke('map-scores', id, userId),
   recommendMaps: id => ipcRenderer.invoke('recommend-maps', id),
