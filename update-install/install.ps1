@@ -7,6 +7,7 @@ $previousMoved = $false
 $replacementMoved = $false
 $authorized = $false
 $failed = $false
+$phase = 'locate original process'
 
 function Path-InStage([string] $name) {
   return [IO.Path]::Combine($plan.stage, $name)
@@ -70,9 +71,11 @@ function Read-Tree([IO.DirectoryInfo] $directory, [string] $prefix, [hashtable] 
 function Verify-Target([string] $directory) {
   $observed = @{}
   Read-Tree (New-Object IO.DirectoryInfo($directory)) '' $observed
-  if ($observed.Count -ne $plan.installedPaths.Count) { throw 'The installation files changed after preparation.' }
+  if ($observed.Count -ne $plan.installedPaths.Count) {
+    throw ('The installation files changed after preparation: expected {0} paths, found {1}.' -f $plan.installedPaths.Count, $observed.Count)
+  }
   foreach ($entry in $plan.installedPaths) {
-    if ($observed[$entry[0]] -cne $entry[1]) { throw 'The installation files changed after preparation.' }
+    if ($observed[$entry[0]] -cne $entry[1]) { throw ('The installation path changed after preparation: ' + $entry[0]) }
   }
 }
 
@@ -118,28 +121,36 @@ try {
   $old = [System.Diagnostics.Process]::GetProcessById($plan.oldPid)
   [void] $old.Handle
   if ($old.HasExited) { throw 'The original process already exited.' }
+  $phase = 'verify installed files'
   Verify-Target $plan.target
+  $phase = 'load native path resolver'
   Add-InstallPathResolver
+  $phase = 'match original executable'
   $runningPath = [ManiaInstallPath]::Resolve($old.MainModule.FileName)
   $plannedPath = [ManiaInstallPath]::Resolve($plan.executable)
   if (![string]::Equals($runningPath, $plannedPath, [StringComparison]::Ordinal)) {
     throw 'The original process does not match the installation executable.'
   }
+  $phase = 'publish helper readiness'
   [IO.File]::WriteAllText((Path-InStage 'helper.pid'), [string] $PID, $utf8)
   [IO.File]::WriteAllText((Path-InStage 'ready'), $plan.token, $utf8)
+  $phase = 'wait for installation consent'
   $deadline = [DateTime]::UtcNow.AddSeconds(15)
   while (!(Has-Token 'go')) {
     if ([DateTime]::UtcNow -ge $deadline) { throw 'Installation was not authorized.' }
     Start-Sleep -Milliseconds 120
   }
   $authorized = $true
+  $phase = 'wait for original process exit'
   if (!$old.WaitForExit(60000)) { throw 'The original process did not exit.' }
+  $phase = 'swap installation directories'
   Verify-Target $plan.target
   Move-Directory $plan.target (Path-InStage 'backup')
   $previousMoved = $true
   Verify-Target (Path-InStage 'backup')
   Move-Directory $plan.candidate $plan.target
   $replacementMoved = $true
+  $phase = 'start and verify the updated app'
   $instance = Start-Overlay $true
   $deadline = [DateTime]::UtcNow.AddSeconds(40)
   while (!(Has-Token 'health')) {
@@ -149,7 +160,7 @@ try {
   }
 } catch {
   $failed = $true
-  Write-Failure $_.Exception.Message
+  Write-Failure ('{0}: {1}' -f $phase, $_.Exception.Message)
   try {
     if ($instance -and !$instance.HasExited) {
       $instance.Kill()
@@ -178,3 +189,4 @@ try {
     try { [IO.Directory]::Delete($plan.lock) } catch { Write-Failure $_.Exception.Message }
   }
 }
+if ($failed) { exit 1 }

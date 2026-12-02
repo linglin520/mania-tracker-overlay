@@ -160,6 +160,29 @@ test('an owned inventory allows old project files to be removed without treating
   assert.ok(!fs.existsSync(staged.stage) && !fs.existsSync(staged.lock));
 });
 
+test('an early helper failure preserves bounded stderr and the transaction log before cleaning staging', linux, async t => {
+  const base = temp(t);
+  const target = path.join(base, 'old', product);
+  const execPath = portable(target, '1.0.0');
+  const staged = await prepareInstall({ archive: makeTar(base), version: '2.0.0', execPath });
+  fs.writeFileSync(execPath, `#!/bin/sh
+printf 'native stderr: %s\n' 'startup failed' >&2
+printf '%s' '${'x'.repeat(4100)}' >&2
+printf '%s\n' 'failed at the readiness check' > "\${MANIA_OVERLAY_UPDATE_PLAN%/*}/failure.log"
+exit 23
+`, { mode: 0o755 });
+  await assert.rejects(beginInstall(staged), error => {
+    assert.match(error.message, /无法启动独立的更新程序/);
+    assert.match(error.cause.message, /Helper exited \(23\)/);
+    assert.match(error.cause.message, /failed at the readiness check/);
+    assert.match(error.cause.message, /native stderr: startup failed/);
+    assert.doesNotMatch(error.cause.message, /x{4096}/);
+    assert.equal(error.requiresDownload, true);
+    return true;
+  });
+  assert.ok(!fs.existsSync(staged.stage) && !fs.existsSync(staged.lock));
+});
+
 test('abandoned lock recovery leaves an old backup intact while allowing another preparation', linux, async t => {
   const base = temp(t);
   const target = path.join(base, product);

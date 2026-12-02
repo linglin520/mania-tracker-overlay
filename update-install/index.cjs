@@ -16,9 +16,10 @@ const bundleId = 'io.github.linglin520.maniatrackeroverlay';
 const numericVersion = /^(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}$/;
 const installations = new WeakMap();
 const metadataOptions = { timeout: 45_000, windowsHide: true, maxBuffer: 1024 * 1024 };
+const diagnosticLimit = 4096;
 
-function manual(reason) {
-  return new Error(reason + ' 请下载发行包手动更新。');
+function manual(reason, options) {
+  return new Error(reason + ' 请下载发行包手动更新。', options);
 }
 
 async function readJson(file) {
@@ -261,6 +262,18 @@ async function prepareInstall({ archive, version, execPath = process.execPath, p
   }
 }
 
+async function readHelperFailure(stage) {
+  const file = await fs.open(path.join(stage, 'failure.log'), 'r').catch(() => null);
+  if (!file) return '';
+  try {
+    const buffer = Buffer.alloc(diagnosticLimit);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+    return buffer.toString('utf8', 0, bytesRead).trim();
+  } catch {
+    return '';
+  } finally { await file.close().catch(() => {}); }
+}
+
 async function beginInstall(prepared) {
   const state = installations.get(prepared);
   if (state?.status !== 'prepared') {
@@ -270,6 +283,7 @@ async function beginInstall(prepared) {
   }
   state.status = 'starting';
   const { plan } = state;
+  let child;
   try {
     const config = path.join(plan.stage, 'plan.json');
     await fs.writeFile(config, JSON.stringify(plan), { flag: 'wx', mode: 0o600 });
@@ -279,13 +293,29 @@ async function beginInstall(prepared) {
     if (!windows) await fs.copyFile(path.join(__dirname, 'files.cjs'), path.join(plan.stage, 'files.cjs'));
     const env = { ...process.env, MANIA_OVERLAY_UPDATE_PLAN: config };
     if (!windows) env.ELECTRON_RUN_AS_NODE = '1';
-    const child = spawn(windows ? powershellPath() : plan.executable, windows ?
+    child = spawn(windows ? powershellPath() : plan.executable, windows ?
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper] : [helper], {
-      cwd: windows ? path.dirname(plan.target) : plan.stage, env, stdio: 'ignore', detached: true, windowsHide: true,
+      cwd: windows ? path.dirname(plan.target) : plan.stage, env, stdio: ['ignore', 'ignore', 'pipe'], detached: true, windowsHide: true,
     });
+    const stderr = Buffer.alloc(diagnosticLimit);
+    let stderrLength = 0;
+    child.stderr.on('data', chunk => {
+      stderrLength += chunk.copy(stderr, stderrLength, 0, Math.min(chunk.length, stderr.length - stderrLength));
+    });
+    child.stderr.on('error', () => {});
     let exited = false;
-    child.on('error', () => { exited = true; });
-    child.on('exit', () => { exited = true; });
+    let exitDetail = '';
+    let spawnError;
+    child.once('error', error => {
+      exited = true;
+      spawnError = error;
+      exitDetail = 'Helper could not start: ' + error.message;
+    });
+    child.once('exit', (code, signal) => {
+      exited = true;
+      exitDetail ||= `Helper exited (${signal ?? code}).`;
+    });
+    const closed = new Promise(resolve => child.once('close', resolve));
     child.unref();
     const deadline = Date.now() + 12_000;
     while (Date.now() < deadline && !exited) {
@@ -298,12 +328,19 @@ async function beginInstall(prepared) {
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
       await delay(70);
     }
-    throw manual('无法启动独立的更新程序，当前安装已保留。');
+    if (exited) await Promise.race([closed, delay(200)]);
+    const failure = await readHelperFailure(plan.stage);
+    const errorOutput = stderr.toString('utf8', 0, stderrLength).trim();
+    const detail = [exitDetail || 'Helper did not become ready before the deadline.', failure, errorOutput]
+      .filter(Boolean).join('\n').replaceAll(plan.token, '[token omitted]');
+    throw manual('无法启动独立的更新程序，当前安装已保留。', { cause: new Error(detail, { cause: spawnError }) });
   } catch (error) {
     state.status = 'prepared';
     await cleanupInstall(prepared);
     error.requiresDownload = true;
     throw error;
+  } finally {
+    child?.stderr?.destroy();
   }
 }
 
